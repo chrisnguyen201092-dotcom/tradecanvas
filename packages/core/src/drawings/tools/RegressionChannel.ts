@@ -51,7 +51,7 @@ export function fitCloses(data: DataSeries, from: number, to: number): Regressio
  * the line at its two ends.
  */
 export class RegressionChannelTool extends DrawingBase {
-  descriptor = { type: 'regressionChannel' as const, name: 'Regression Channel', requiredAnchors: 2, fill: true };
+  descriptor = { type: 'regressionChannel' as const, name: 'Regression Channel', requiredAnchors: 2, fill: true, priceOnly: true };
 
   private dataGetter: (() => DataSeries) | null = null;
   private dataRevision: () => number = () => 0;

@@ -372,9 +372,20 @@ export class FrameRenderer {
     return steps;
   }
 
-  /** The background: grid, session shading and breaks, watermark. */
+  /** The background: optional gradient fill, grid, session shading and breaks, watermark. */
   protected renderBackground(c: CanvasRenderingContext2D, ctx: RenderContext): void {
     const { viewport, theme, data } = ctx;
+    const grad = theme.style?.backgroundGradient;
+    if (grad && viewport.chartRect.height > 0 && viewport.chartRect.width > 0 && typeof c.createLinearGradient === 'function') {
+      const { x, y, width, height } = viewport.chartRect;
+      const g = c.createLinearGradient(0, y, 0, y + height);
+      g.addColorStop(0, grad.top);
+      g.addColorStop(1, grad.bottom);
+      c.save();
+      c.fillStyle = g;
+      c.fillRect(x, y, width, height);
+      c.restore();
+    }
     if (ctx.gridRenderer?.isVisible()) ctx.gridRenderer.render(c, viewport, theme, gridMarks(ctx));
     ctx.sessionShading?.render(c, data, viewport, theme);
     ctx.sessionBreaks?.renderLines(c, viewport, theme, data);

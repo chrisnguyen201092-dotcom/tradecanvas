@@ -51,6 +51,8 @@ export type StyleValueKind = 'color' | 'lineStyle' | 'width' | 'boolean';
  */
 export const CHART_STYLE_KEYS = {
   'background.color': 'color',
+  'background.topColor': 'color',
+  'background.bottomColor': 'color',
 
   'panes.background': 'color',
   'panes.separatorColor': 'color',
@@ -243,6 +245,8 @@ export interface ResolvedLineLook {
  * plugin's own) draws as before.
  */
 export interface ResolvedChartStyle {
+  /** Optional vertical gradient stops for the main plot background; null when solid background is used. */
+  backgroundGradient?: { top: string; bottom: string } | null;
   panes: { background: string; separator: string; title: string };
   /** `verticalAtPeriods`: the vertical lines only where a period begins. */
   grid: { horizontal: ResolvedLineLook; vertical: ResolvedLineLook; verticalAtPeriods: boolean };

@@ -147,6 +147,7 @@ export class BarsPatternTool extends DrawingBase {
     type: 'barsPattern' as const,
     name: 'Bars Pattern',
     requiredAnchors: 3,
+    priceOnly: true,
     options: {
       mode: {
         kind: 'choice' as const,

@@ -180,11 +180,18 @@ export function resolveChartTheme(base: Theme, chartType: ChartType, overrides: 
   const o: Lookup = (key) => map[key];
   const series = seriesLooks(plain, o, chartType);
   const background = (o('background.color') as string | undefined) ?? plain.background;
+  const topColor = o('background.topColor') as string | undefined;
+  const bottomColor = o('background.bottomColor') as string | undefined;
+  const backgroundGradient =
+    topColor !== undefined || bottomColor !== undefined
+      ? { top: topColor ?? background, bottom: bottomColor ?? background }
+      : null;
   const str = (key: ChartStyleKey, fallback: string) => (o(key) as string | undefined) ?? fallback;
   /** A colour of a part with its own settings: the override, or null to keep to them. */
   const ownColor = (key: ChartStyleKey): string | null => (o(key) as string | undefined) ?? null;
 
   const style: ResolvedChartStyle = {
+    backgroundGradient,
     panes: {
       background: str('panes.background', background),
       separator: str('panes.separatorColor', plain.axisLine),
@@ -279,6 +286,8 @@ export function priceReadoutColors(theme: Theme): { up: string; down: string } {
 /** How each key that isn't the series' reads back from the resolved theme. */
 const READ_BACK: { [K in ChartStyleKey]?: (t: Theme, s: ResolvedChartStyle) => unknown } = {
   'background.color': (t) => t.background,
+  'background.topColor': (_t, s) => s.backgroundGradient?.top ?? null,
+  'background.bottomColor': (_t, s) => s.backgroundGradient?.bottom ?? null,
   'panes.background': (_t, s) => s.panes.background,
   'panes.separatorColor': (_t, s) => s.panes.separator,
   'panes.titleColor': (_t, s) => s.panes.title,

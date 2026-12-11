@@ -9,6 +9,7 @@ export function barIndexToX(index: number, viewport: ViewportState): number {
 export function priceToY(price: number, viewport: ViewportState): number {
   const { min, max } = viewport.priceRange;
   const { y: top, height } = viewport.chartRect;
+  if (!(height > 0) || !Number.isFinite(price)) return top + height / 2;
   let ratio: number;
   if (viewport.logScale && min > 0 && max > 0) {
     const logMin = Math.log(min);
@@ -72,6 +73,7 @@ export function xToBarIndex(x: number, viewport: ViewportState): number {
 
 export function yToPrice(y: number, viewport: ViewportState): number {
   const { min, max } = viewport.priceRange;
+  if (!(viewport.chartRect.height > 0) || !Number.isFinite(y)) return (min + max) / 2;
   const fromTop = (y - viewport.chartRect.y) / viewport.chartRect.height;
   const ratio = viewport.invertScale ? fromTop : 1 - fromTop;
   if (viewport.logScale && min > 0 && max > 0) {

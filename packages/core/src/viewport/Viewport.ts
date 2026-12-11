@@ -71,6 +71,7 @@ export class Viewport {
   private minVisibleBars = 3;
   private minBarUnit = MIN_BAR_UNIT;
   private barLayout: BarLayout = 'classic';
+  private lockedPriceToBarRatio: number | null = null;
 
   constructor(
     containerWidth: number,
@@ -292,6 +293,7 @@ export class Viewport {
     this.invalidate();
     this.clampUnit();
     this.clampOffset();
+    this.enforceLockedPriceRange();
   }
 
   setChartRect(rect: Rect): void {
@@ -306,6 +308,7 @@ export class Viewport {
     this.invalidate();
     this.clampUnit();
     this.clampOffset();
+    this.enforceLockedPriceRange();
     this.updateVisibleRange();
   }
 
@@ -424,6 +427,7 @@ export class Viewport {
       this.state.barWidth = unit * share;
       this.state.barSpacing = unit - this.state.barWidth;
     }
+    this.enforceLockedPriceRange();
     this.invalidate();
   }
 
@@ -474,6 +478,54 @@ export class Viewport {
   }
 
   /** Fit the scale to `min`..`max` with its margins. */
+  /** Current effective price-per-bar ratio for the active plot height and bar slot width. */
+  getPriceToBarRatio(): number {
+    const unit = this.state.barWidth + this.state.barSpacing;
+    const h = this.state.chartRect.height;
+    const span = this.state.priceRange.max - this.state.priceRange.min;
+    if (!(unit > 0) || !(h > 0) || !(span > 0) || !Number.isFinite(span)) return 1;
+    return (span * unit) / h;
+  }
+
+  /**
+   * Lock or unlock the price-to-bar ratio (R price units per bar).
+   * Returns false without modifying an existing valid ratio if `ratio` is non-positive or non-finite.
+   */
+  setLockPriceToBarRatio(enabled: boolean, ratio?: number): boolean {
+    if (!enabled) {
+      this.lockedPriceToBarRatio = null;
+      return true;
+    }
+    if (ratio !== undefined) {
+      if (!Number.isFinite(ratio) || ratio <= 0) return false;
+      this.lockedPriceToBarRatio = clamp(ratio, 1e-9, 1_000_000_000);
+    } else {
+      const derived = this.getPriceToBarRatio();
+      this.lockedPriceToBarRatio = clamp(Number.isFinite(derived) && derived > 0 ? derived : 1, 1e-9, 1_000_000_000);
+    }
+    this.enforceLockedPriceRange();
+    return true;
+  }
+
+  getLockPriceToBarRatio(): { locked: boolean; ratio: number | null } {
+    return {
+      locked: this.lockedPriceToBarRatio !== null,
+      ratio: this.lockedPriceToBarRatio,
+    };
+  }
+
+  private enforceLockedPriceRange(): void {
+    if (this.lockedPriceToBarRatio === null) return;
+    const unit = this.state.barWidth + this.state.barSpacing;
+    const h = this.state.chartRect.height;
+    if (!(unit > 0) || !(h > 0)) return;
+    const span = (h / unit) * this.lockedPriceToBarRatio;
+    if (!Number.isFinite(span) || !(span > 0)) return;
+    const mid = (this.state.priceRange.min + this.state.priceRange.max) / 2;
+    this.state.priceRange = { min: mid - span / 2, max: mid + span / 2 };
+    this.invalidate();
+  }
+
   fitToPrices(min: number, max: number): void {
     this.state.priceRange = fitPriceRange(min, max, this.margins, this.isLogScale());
     this.invalidate();

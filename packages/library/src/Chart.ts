@@ -134,6 +134,9 @@ import {
   mergeSessionHours,
   CompareRenderer,
   CurrentPriceLine,
+  barIndexToTime,
+  barIndexToX,
+  priceToY,
   xToBarIndex,
   xToTime,
   yToPrice,
@@ -638,8 +641,7 @@ export class Chart {
     // later, so a dark chart on a light page isn't drawn on white. A background the host gave its
     // element stays.
     if (!this.container.style.backgroundColor) {
-      this.container.style.backgroundColor = this.themeManager.getTheme().background;
-      this.lastBackground = this.themeManager.getTheme().background;
+      this.syncContainerBackground();
     }
     this.layoutManager = new LayoutManager();
     this.indicatorEngine = new IndicatorEngine();
@@ -1185,6 +1187,7 @@ export class Chart {
         () => this.viewport.getState(),
         (axis) => {
           if (axis === 'price') {
+            this.viewport.setLockPriceToBarRatio(false);
             this.priceFit.resume();
             this.updateViewportAndRender();
           } else {
@@ -1413,6 +1416,9 @@ export class Chart {
 
     if (options.timeZone !== undefined && options.timeZone !== null) this.setTimeZone(options.timeZone);
     if (options.leftPriceScale) this.leftScaleRequested = true;
+
+    // Frame-0 layout sync so getViewport()/pixelToPrice()/priceToPixel() return valid coordinates before RAF.
+    this.viewport.setChartRect(this.getResolvedLayout().mainChartRect);
 
     // Set render context
     this.syncRenderContext();
@@ -2262,6 +2268,27 @@ export class Chart {
 
   getIndicatorScale(instanceId: string): OverlayScale {
     return this.indicatorEngine.getIndicatorConfig(instanceId)?.scale === 'left' ? 'left' : 'right';
+  }
+
+  /** Move all price-pane overlay indicators onto one vertical scale (`'right'` or `'left'`). */
+  mergeScales(targetScale: OverlayScale = 'right'): number {
+    let moved = 0;
+    for (const active of this.indicatorEngine.getActiveIndicators()) {
+      if (this.indicatorEngine.setScale(active.instanceId, targetScale)) moved += 1;
+    }
+    if (targetScale === 'right') this.leftScaleRequested = false;
+    if (moved > 0 || targetScale === 'right') {
+      this.updateViewportAndRender();
+      this.markStateChanged();
+    }
+    return moved;
+  }
+
+  /** Whether a drawing tool type is permitted in `paneId` (`undefined` = main price pane). */
+  canPlaceDrawingInPane(paneId: string | undefined, type: string): boolean {
+    if (!this.drawingManager.getDescriptor(type)) return false;
+    if (paneId === undefined) return true;
+    return this.takesDrawing(paneId, type);
   }
 
   /** Show the left price scale even without overlays on it (it then mirrors the price scale). */
@@ -4852,6 +4879,82 @@ export class Chart {
     this.updateViewportAndRender();
   }
 
+  /** Current viewport state snapshot, synced synchronously on frame 0 without awaiting a paint frame. */
+  getViewport(): ViewportState {
+    const vs = this.viewport.getState();
+    if (vs.chartRect.width <= 0 || vs.chartRect.height <= 0) {
+      const resolved = this.getResolvedLayout();
+      if (resolved.mainChartRect.width > 0 || resolved.mainChartRect.height > 0) {
+        this.viewport.setChartRect(resolved.mainChartRect);
+        return this.viewport.getState();
+      }
+    }
+    return vs;
+  }
+
+  private viewportForPane(paneId?: string): ViewportState | null {
+    if (!paneId || paneId === 'main') return this.getViewport();
+    return this.drawingPaneViewport(paneId) ?? this.buildPanelRenderInfos().find((p) => p.instanceId === paneId)?.viewport ?? null;
+  }
+
+  /** Map a vertical CSS pixel coordinate to price on the main pane or a named sub-pane. */
+  pixelToPrice(y: number, paneId?: string): number | null {
+    if (!Number.isFinite(y)) return null;
+    const vs = this.viewportForPane(paneId);
+    if (!vs || !(vs.chartRect.height > 0)) return null;
+    const p = yToPrice(y, vs);
+    return Number.isFinite(p) ? p : null;
+  }
+
+  /** Map a price to a vertical CSS pixel coordinate; returns null when non-finite or non-positive under log scale. */
+  priceToPixel(price: number, paneId?: string): number | null {
+    if (!Number.isFinite(price)) return null;
+    const vs = this.viewportForPane(paneId);
+    if (!vs || !(vs.chartRect.height > 0)) return null;
+    if (vs.logScale && vs.priceRange.min > 0 && vs.priceRange.max > 0 && price <= 0) return null;
+    const y = priceToY(price, vs);
+    return Number.isFinite(y) ? y : null;
+  }
+
+  /** Map a horizontal CSS pixel coordinate to the rounded bar index (extrapolates into whitespace). */
+  pixelToBarIndex(x: number): number | null {
+    if (!Number.isFinite(x)) return null;
+    const vs = this.getViewport();
+    const unit = vs.barWidth + vs.barSpacing;
+    if (!(unit > 0)) return null;
+    const idx = xToBarIndex(x, vs);
+    return Number.isFinite(idx) ? idx : null;
+  }
+
+  /** Map a bar index (including future whitespace slots) to its horizontal pixel center. */
+  barIndexToPixel(index: number): number | null {
+    if (!Number.isFinite(index)) return null;
+    const vs = this.getViewport();
+    const unit = vs.barWidth + vs.barSpacing;
+    if (!(unit > 0)) return null;
+    const x = barIndexToX(index, vs);
+    return Number.isFinite(x) ? x : null;
+  }
+
+  /** Map a horizontal CSS pixel coordinate to bar timestamp (extrapolated beyond loaded bars). */
+  pixelToTime(x: number): number | null {
+    const idx = this.pixelToBarIndex(x);
+    if (idx === null) return null;
+    const data = this.getDisplayData();
+    if (data.length === 0) return null;
+    const t = barIndexToTime(idx, data);
+    return Number.isFinite(t) ? t : null;
+  }
+
+  /** Map a bar timestamp to its horizontal CSS pixel center. */
+  timeToPixel(time: number): number | null {
+    if (!Number.isFinite(time)) return null;
+    const data = this.getDisplayData();
+    if (data.length === 0) return null;
+    const idx = timestampToBarIndex(time, data);
+    return this.barIndexToPixel(idx);
+  }
+
   // --- Events ---
 
   on<K extends ChartEventType>(type: K, handler: (event: ChartEvent<K extends keyof ChartEventMap ? ChartEventMap[K] : unknown>) => void): void {
@@ -4872,12 +4975,27 @@ export class Chart {
 
   // --- Theme ---
 
+  private syncContainerBackground(): void {
+    const theme = this.themeManager.getTheme();
+    const grad = theme.style?.backgroundGradient;
+    if (grad) {
+      this.container.style.backgroundImage = `linear-gradient(180deg, ${grad.top}, ${grad.bottom})`;
+      this.container.style.backgroundColor = theme.background;
+      this.lastBackground = `gradient:${grad.top}:${grad.bottom}`;
+      return;
+    }
+    this.container.style.backgroundImage = '';
+    if (theme.background !== this.lastBackground) {
+      this.container.style.backgroundColor = theme.background;
+      this.lastBackground = theme.background;
+    }
+  }
+
   setTheme(themeOrName: ThemeName | Theme): void {
     this.themeManager.setTheme(themeOrName);
     this.syncRenderContext();
     this.applyIdleCursor();
-    this.container.style.backgroundColor = this.themeManager.getTheme().background;
-    this.lastBackground = this.themeManager.getTheme().background;
+    this.syncContainerBackground();
     this.engine.requestRender();
     this.eventBus.emit('themeChange', { theme: themeOrName });
     this.markStateChanged();
@@ -4957,11 +5075,7 @@ export class Chart {
     this.syncRenderContext();
     this.applyIdleCursor();
     // The container's background only when the chart's changed: a host's own stays otherwise.
-    const background = this.themeManager.getTheme().background;
-    if (background !== this.lastBackground) {
-      this.container.style.backgroundColor = background;
-      this.lastBackground = background;
-    }
+    this.syncContainerBackground();
     this.engine.requestRender();
     this.eventBus.emit('styleChange', { layer });
     // The user's are part of the chart's state; the host's are not.
@@ -4988,8 +5102,32 @@ export class Chart {
     // Unlike the drag-to-scale/vertical-pan gesture freeze, an explicit call
     // here is a deliberate preference: it survives the next setData() the
     // same way a constructor-time `autoScale: false` would.
+    if (enabled) this.viewport.setLockPriceToBarRatio(false);
     this.priceFit.setAuto(enabled, this.series.length() > 0);
     this.updateViewportAndRender();
+  }
+
+  /** Exclude overlay indicators from Y-axis auto-fit range (`P-0034` Scale price chart only). */
+  setScalePriceChartOnly(enabled: boolean): void {
+    this.priceFit.setScalePriceChartOnly(enabled);
+    this.updateViewportAndRender();
+  }
+
+  isScalePriceChartOnly(): boolean {
+    return this.priceFit.isScalePriceChartOnly();
+  }
+
+  /** Lock or unlock price-to-bar slope ratio (`M-CORE-SCL-002`); forces Auto OFF when locked. */
+  setLockPriceToBarRatio(enabled: boolean, ratio?: number): boolean {
+    const ok = this.viewport.setLockPriceToBarRatio(enabled, ratio);
+    if (!ok) return false;
+    if (enabled) this.priceFit.hold();
+    this.updateViewportAndRender();
+    return true;
+  }
+
+  getLockPriceToBarRatio(): { locked: boolean; ratio: number | null } {
+    return this.viewport.getLockPriceToBarRatio();
   }
 
   /** A drag of the price axis or a vertical pan: the range on screen is the user's, held from here. */
@@ -6667,6 +6805,7 @@ export class Chart {
     this.useReplayLoader(session, true);
     const steps = rawSteps ? this.replayStepsOver(session, coarse, true) : null;
     // A replay fits each step; a price-axis drag from before shouldn't pin it.
+    this.viewport.setLockPriceToBarRatio(false);
     this.priceFit.resume();
     this.buildReplay(coarse, steps, windowStart);
     const stepped = this.replayStepsSeries;

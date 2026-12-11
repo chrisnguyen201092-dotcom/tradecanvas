@@ -51,6 +51,7 @@ export class PriceFit {
   private pending = true;
   /** The series began with no bars, so they come one by one: see `settle`. */
   private arriving = true;
+  private scalePriceChartOnly = false;
   private spacing: FitSpacing = CHART_SPACING[DEFAULT_CHART_DENSITY];
 
   constructor(autoScale: boolean) {
@@ -72,6 +73,14 @@ export class PriceFit {
   /** The margins the next fit leaves (the chart's density). */
   setSpacing(spacing: FitSpacing): void {
     this.spacing = spacing;
+  }
+
+  setScalePriceChartOnly(enabled: boolean): void {
+    this.scalePriceChartOnly = enabled;
+  }
+
+  isScalePriceChartOnly(): boolean {
+    return this.scalePriceChartOnly;
   }
 
   isAuto(): boolean {
@@ -131,8 +140,9 @@ export class PriceFit {
     if (data.length === 0) return;
     const from = Math.max(0, vs.visibleRange.from);
     const to = Math.min(vs.visibleRange.to, data.length - 1);
+    const overlays = this.scalePriceChartOnly ? null : sources.overlayRange(from, to);
     const range = joinRanges(
-      joinRanges(computePriceRange(data, from, to, 0), sources.overlayRange(from, to)),
+      joinRanges(computePriceRange(data, from, to, 0), overlays),
       sources.compareRange(data, vs),
     )!;
     const ratio = sources.volumeRatio(data, from, to);
