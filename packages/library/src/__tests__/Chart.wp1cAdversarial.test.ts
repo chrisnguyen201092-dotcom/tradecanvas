@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OHLCBar } from '@tradecanvas/commons';
+import { IndicatorEngine, Viewport, BollingerBandsIndicator, EMAIndicator, SMAIndicator } from '@tradecanvas/core';
 import { Chart } from '../Chart.js';
 import { installChartStubs, sizedHost } from './chartTestEnv.js';
 
@@ -16,7 +17,7 @@ function makeFuturesBars(count = 160, basePrice = 42_000): OHLCBar[] {
   });
 }
 
-describe('WP-1C Adversarial Seams (3.13.1-sl.6)', () => {
+describe('WP-1C Adversarial Seams (3.13.1-sl.7)', () => {
   let chart: Chart | null = null;
   let host: HTMLDivElement;
 
@@ -161,5 +162,140 @@ describe('WP-1C Adversarial Seams (3.13.1-sl.6)', () => {
     expect(chart.pixelToBarIndex(200)).not.toBeNull();
     expect(chart.pixelToPrice(200)).not.toBeNull();
     expect(chart.priceToPixel(42_000)).not.toBeNull();
+  });
+
+  it('emits indicatorUpdate from=0 on updateIndicator(nonEmptyParams, { from }) and clears stale IndicatorEngine output when data is omitted', async () => {
+    const bars = makeFuturesBars(180, 42_000);
+    chart = new Chart(host, { renderer: 'canvas' });
+    chart.setData(bars);
+    const smaId = chart.addIndicator('sma', { period: 20 })!;
+    await Promise.resolve();
+
+    const seenFrom: number[] = [];
+    chart.on('indicatorUpdate', (ev) => seenFrom.push(ev.payload.from));
+    chart.updateIndicator(smaId, { period: 10 }, { from: 150 });
+    await Promise.resolve();
+
+    expect(seenFrom).toEqual([0]);
+    expect(chart.getIndicatorOutput(smaId)!.series![9]).not.toBeNull();
+
+    // Direct IndicatorEngine: updateIndicator without data clears output on both instance & chained dependent
+    const engine = new IndicatorEngine();
+    engine.register(new EMAIndicator());
+    engine.register(new SMAIndicator());
+    const emaId = engine.addIndicator('ema', { period: 20 }, bars)!;
+    const chainedId = engine.addIndicator('sma', { period: 5, source: `ind:${emaId}:value` }, bars)!;
+    engine.updateIndicator(emaId, { period: 10 }); // no data arg
+    engine.recalculateFrom(bars, 150);
+
+    const refEngine = new IndicatorEngine();
+    refEngine.register(new EMAIndicator());
+    refEngine.register(new SMAIndicator());
+    const refEma = refEngine.addIndicator('ema', { period: 10 }, bars)!;
+    const refChained = refEngine.addIndicator('sma', { period: 5, source: `ind:${refEma}:value` }, bars)!;
+
+    expect(engine.getOutput(emaId)!.series).toEqual(refEngine.getOutput(refEma)!.series);
+    expect(engine.getOutput(chainedId)!.series).toEqual(refEngine.getOutput(refChained)!.series);
+  });
+
+  it('keeps plain wheel live-edge pinning intact, resets ZoomHandler anchorCursor next frame, and ignores non-finite Viewport.zoom inputs', () => {
+    const rafs: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafs.push(cb);
+      return rafs.length;
+    });
+    const flush = () => {
+      const pending = rafs.splice(0, rafs.length);
+      for (const cb of pending) cb(16);
+    };
+
+    chart = new Chart(host, { renderer: 'canvas', theme: 'light' });
+    const bars = makeFuturesBars(240);
+    chart.setData(bars);
+    const vp0 = chart.getViewport();
+    const rightEnd0 = vp0.visibleRange.to;
+    const leftX = Math.round(vp0.chartRect.x + vp0.chartRect.width * 0.2);
+    const midY = Math.round(vp0.chartRect.y + vp0.chartRect.height * 0.5);
+
+    // Plain wheel at left probe while at live edge keeps newest bar pinned at right edge
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, ctrlKey: false, clientX: leftX, clientY: midY, bubbles: true, cancelable: true }));
+    flush();
+    expect(chart.getViewport().visibleRange.to).toBe(rightEnd0);
+
+    // Ctrl+Wheel frame followed by plain wheel next frame must reset anchorCursor
+    chart.setData(bars);
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: leftX, clientY: midY, bubbles: true, cancelable: true }));
+    flush();
+    chart.setData(bars);
+    const rightEndReset = chart.getViewport().visibleRange.to;
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, ctrlKey: false, clientX: leftX, clientY: midY, bubbles: true, cancelable: true }));
+    flush();
+    expect(chart.getViewport().visibleRange.to).toBe(rightEndReset);
+
+    // Non-finite Viewport.zoom inputs must not poison viewport state with NaN
+    const vp = new Viewport();
+    vp.setChartRect({ x: 0, y: 0, width: 800, height: 400 });
+    vp.updateData(bars, true);
+    const before = vp.getState();
+    vp.zoom(Number.NaN, 400, { anchorCursor: true });
+    vp.zoom(0.2, Number.POSITIVE_INFINITY, { anchorCursor: true });
+    expect(vp.getState().offset).toBe(before.offset);
+    expect(vp.getState().barWidth).toBe(before.barWidth);
+  });
+
+  it('deduplicates stale copy IDs during mid-Ctrl+Drag setDrawings and cleanly rolls back on Escape', () => {
+    chart = new Chart(host, { renderer: 'canvas', theme: 'light', features: { keyboard: false } });
+    const bars = makeFuturesBars(100);
+    chart.setData(bars);
+
+    const vp = chart.getViewport();
+    const midPrice = (vp.priceRange.min + vp.priceRange.max) / 2;
+    const origId = chart.addDrawing({
+      type: 'horizontalLine',
+      anchors: [{ time: bars[50].time, price: midPrice }],
+      meta: { tag: 'orig' },
+    })!;
+    const y0 = chart.priceToPixel(midPrice)!;
+    const x0 = vp.chartRect.x + vp.chartRect.width * 0.5;
+    const target = host.querySelector('canvas') ?? host;
+
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: true, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 10, clientY: y0 - 30, ctrlKey: true, bubbles: true }));
+
+    const live = chart.getDrawings();
+    expect(live).toHaveLength(2);
+    const liveCopy = live.find((d) => d.id !== origId)!;
+    // Passing a stale version of the live copy ID must keep live copy without duplicating IDs
+    chart.setDrawings([live.find((d) => d.id === origId)!, { ...liveCopy, anchors: [{ time: bars[10].time, price: midPrice - 50 }] }], { preserveGesture: true });
+    expect(chart.getDrawings()).toHaveLength(2);
+    expect(new Set(chart.getDrawings().map((d) => d.id)).size).toBe(2);
+
+    // Escape mid-drag must cancel gesture and remove uncommitted copy cleanly
+    chart.handleDrawingKey('Escape');
+    expect(chart.getDrawings().map((d) => d.id)).toEqual([origId]);
+  });
+
+  it('handles BollingerBands edge cases (period=1, NaN input in window, from=0 and from>=length)', () => {
+    const bb = new BollingerBandsIndicator();
+    const bars = makeFuturesBars(30, 42_000);
+    const cfg1 = { id: 'bb', instanceId: 'bb1', pane: 'main' as const, params: { period: 1, stdDev: 2.5 }, styles: {}, visible: true };
+    const out1 = bb.calculate(bars, cfg1);
+    for (let i = 0; i < bars.length; i++) {
+      expect(out1.series![i]).toEqual({ upper: bars[i].close, middle: bars[i].close, lower: bars[i].close });
+    }
+
+    const withNan = bars.map((b, i) => (i === 10 ? { ...b, close: Number.NaN } : b));
+    const cfg5 = { id: 'bb', instanceId: 'bb5', pane: 'main' as const, params: { period: 5, stdDev: 2.5 }, styles: {}, visible: true };
+    const fullNan = bb.calculate(withNan, cfg5);
+    expect(fullNan.series![10]).toBeNull();
+    expect(fullNan.series![14]).toBeNull();
+    expect(fullNan.series![15]).not.toBeNull();
+
+    // canResume() contract: from=0 and from>length signal fallback (null); valid in-bounds from resumes cleanly
+    expect(bb.update!(withNan, cfg5, fullNan, 0)).toBeNull();
+    expect(bb.update!(withNan, cfg5, fullNan, withNan.length + 5)).toBeNull();
+    const updMid = bb.update!(withNan, cfg5, fullNan, 10);
+    expect(updMid).not.toBeNull();
+    expect(updMid!.series).toEqual(fullNan.series);
   });
 });

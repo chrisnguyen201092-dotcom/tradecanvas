@@ -492,6 +492,14 @@ export class IndicatorEngine {
     if (hasParamUpdates) {
       delete instance.sourceBars;
       delete instance.lineInput;
+      instance.output = null;
+      for (const depId of this.getDependents(instanceId)) {
+        const dep = this.instances.get(depId);
+        if (dep) {
+          delete dep.lineInput;
+          dep.output = null;
+        }
+      }
     }
     const { incoming } = instance;
     if (incoming) Object.assign(incoming.config.params, fittingParams(incoming.plugin.descriptor, params));

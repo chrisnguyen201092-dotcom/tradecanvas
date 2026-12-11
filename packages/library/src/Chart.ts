@@ -2306,7 +2306,8 @@ export class Chart {
   ): void {
     const before = this.indicatorPanes.sourceOf(instanceId);
     this.indicatorEngine.updateIndicator(instanceId, params, this.indicatorBars(), from);
-    this.announceIndicatorUpdate(from ?? 0);
+    const effectiveFrom = Object.keys(params).length > 0 ? 0 : (from ?? 0);
+    this.announceIndicatorUpdate(effectiveFrom);
     this.markStateChanged();
     this.eventBus.emit('indicatorChange', { instanceId, change: 'params' });
     this.requestMissingSymbols(instanceId);

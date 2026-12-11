@@ -632,6 +632,7 @@ export class Viewport {
   }
 
   zoom(delta: number, centerX: number, options?: { anchorCursor?: boolean }): void {
+    if (!Number.isFinite(delta) || !Number.isFinite(centerX)) return;
     const barUnit = this.state.barWidth + this.state.barSpacing;
     // Classic: above the floor the bar grows or shrinks and the gap stays, as
     // it always has; below it, and golden at every size, the whole slot scales.

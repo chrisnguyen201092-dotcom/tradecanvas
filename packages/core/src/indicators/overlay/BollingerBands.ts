@@ -19,11 +19,13 @@ export class BollingerBandsIndicator extends IndicatorBase {
     ],
   };
 
-  private computeWindow(data: DataSeries, endIndex: number, period: number, stdDevMult: number): IndicatorValue {
+  private computeWindow(data: DataSeries, endIndex: number, period: number, stdDevMult: number): IndicatorValue | null {
     const start = endIndex - period + 1;
     let sum = 0;
     for (let j = start; j <= endIndex; j++) {
-      sum += data[j].close;
+      const c = data[j].close;
+      if (!Number.isFinite(c)) return null;
+      sum += c;
     }
     const sma = sum / period;
     // Two-pass centered variance avoids catastrophic cancellation (sumSq - sma^2) at high futures prices.
@@ -48,8 +50,10 @@ export class BollingerBandsIndicator extends IndicatorBase {
 
     for (let i = period - 1; i < data.length; i++) {
       const val = this.computeWindow(data, i, period, stdDevMult);
-      values.set(data[i].time, val);
-      series[i] = val;
+      if (val !== null) {
+        values.set(data[i].time, val);
+        series[i] = val;
+      }
     }
     return { values, series };
   }
