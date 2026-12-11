@@ -17,7 +17,7 @@ function makeFuturesBars(count = 160, basePrice = 42_000): OHLCBar[] {
   });
 }
 
-describe('WP-1C Adversarial Seams (3.13.1-sl.9)', () => {
+describe('WP-1C Adversarial Seams (3.13.1-sl.10)', () => {
   let chart: Chart | null = null;
   let host: HTMLDivElement;
 
@@ -415,5 +415,84 @@ describe('WP-1C Adversarial Seams (3.13.1-sl.9)', () => {
     document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: handleX, clientY: trendY - 40, ctrlKey: false, bubbles: true }));
     expect(chart.getDrawings().find((d) => d.id === trendId)!.anchors[0].price).toBeCloseTo(midPrice - 15, 6);
     expect(chart.undo()).toBe(false);
+  });
+
+  it('drops live Ctrl+Drag copy and reverts move-drag when direct setDrawingVisible, removeDrawing, or setDrawingGroupVisible hides/removes the source', () => {
+    chart = new Chart(host, { renderer: 'canvas', theme: 'light', features: { keyboard: false } });
+    const bars = makeFuturesBars(100);
+    chart.setData(bars);
+
+    const vp = chart.getViewport();
+    const midPrice = (vp.priceRange.min + vp.priceRange.max) / 2;
+    const origId = 'sl_fork_direct_orig';
+    const sibId = 'sl_fork_direct_sib';
+    const origState = {
+      id: origId,
+      type: 'horizontalLine' as const,
+      anchors: [{ time: bars[50].time, price: midPrice }],
+      style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+      visible: true,
+      locked: false,
+      group: { id: 'grp-1', name: 'Levels' },
+    };
+    const sibState = {
+      id: sibId,
+      type: 'horizontalLine' as const,
+      anchors: [{ time: bars[40].time, price: midPrice - 20 }],
+      style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+      visible: true,
+      locked: false,
+    };
+    const y0 = chart.priceToPixel(midPrice)!;
+    const x0 = vp.chartRect.x + vp.chartRect.width * 0.5;
+    const target = host.querySelector('canvas') ?? host;
+
+    // 1. Direct setDrawingVisible(origId, false) mid-Ctrl+Drag drops live copy; only visibility undo exists
+    chart.setDrawings([origState, sibState]);
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: true, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getUncommittedCopyIds()).toHaveLength(1);
+    chart.setDrawingVisible(origId, false);
+    expect(chart.getUncommittedCopyIds()).toEqual([]);
+    expect(chart.getDrawings().map((d) => d.id).sort()).toEqual([origId, sibId].sort());
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getDrawings().map((d) => d.id).sort()).toEqual([origId, sibId].sort());
+    expect(chart.undo()).toBe(true); // restores origId visible=true
+    expect(chart.undo()).toBe(false); // zero phantom copy undo
+
+    // 2. Direct setDrawingGroupVisible('grp-1', false) mid-Ctrl+Drag drops live copy
+    chart.setDrawings([origState, sibState]);
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: true, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getUncommittedCopyIds()).toHaveLength(1);
+    expect(chart.setDrawingGroupVisible('grp-1', false)).toBe(true);
+    expect(chart.getUncommittedCopyIds()).toEqual([]);
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getDrawings().map((d) => d.id).sort()).toEqual([origId, sibId].sort());
+    expect(chart.undo()).toBe(true);
+    expect(chart.undo()).toBe(false);
+
+    // 3. Direct removeDrawing(origId) mid-Ctrl+Drag drops live copy; only remove undo exists
+    chart.setDrawings([origState, sibState]);
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: true, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getUncommittedCopyIds()).toHaveLength(1);
+    chart.removeDrawing(origId);
+    expect(chart.getUncommittedCopyIds()).toEqual([]);
+    expect(chart.getDrawings().map((d) => d.id)).toEqual([sibId]);
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 15, clientY: y0 - 35, ctrlKey: true, bubbles: true }));
+    expect(chart.getDrawings().map((d) => d.id)).toEqual([sibId]);
+    expect(chart.undo()).toBe(true); // restores removed origId
+    expect(chart.undo()).toBe(false); // zero phantom copy undo
+
+    // 4. Plain move-drag interrupted by setDrawingVisible(origId, false) reverts anchor cleanly
+    chart.setDrawings([origState, sibState]);
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: false, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 15, clientY: y0 - 40, ctrlKey: false, bubbles: true }));
+    chart.setDrawingVisible(origId, false);
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 15, clientY: y0 - 40, ctrlKey: false, bubbles: true }));
+    expect(chart.getDrawings().find((d) => d.id === origId)!.anchors[0].price).toBeCloseTo(midPrice, 6);
+    expect(chart.undo()).toBe(true); // restores visible=true only
+    expect(chart.undo()).toBe(false); // zero phantom drawingModify undo
   });
 });

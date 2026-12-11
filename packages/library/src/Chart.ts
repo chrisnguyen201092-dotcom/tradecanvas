@@ -3012,12 +3012,16 @@ export class Chart {
    * one saved before the change and keeps the look it was drawn with; a state
    * written by hand says these options itself, or goes through `addDrawing`.
    */
-  setDrawings(drawings: DrawingState[], options?: { preserveGesture?: boolean }): void {
-    const hadGesture = this.drawingManager.hasActivePointerGesture();
-    this.drawingManager.setDrawings(drawings, options);
+  private syncPointerGestureState(hadGesture: boolean): void {
     if (hadGesture && !this.drawingManager.hasActivePointerGesture()) {
       this.interactionManager.cancelActiveGesture();
     }
+  }
+
+  setDrawings(drawings: DrawingState[], options?: { preserveGesture?: boolean }): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
+    this.drawingManager.setDrawings(drawings, options);
+    this.syncPointerGestureState(hadGesture);
     this.dropOrphanDrawingAlerts();
     this.announceStateChange();
   }
@@ -3088,12 +3092,17 @@ export class Chart {
   }
 
   removeDrawing(id: string): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.removeDrawing(id);
+    this.syncPointerGestureState(hadGesture);
   }
 
   /** Remove several drawings as one undo step; locked ones stay. Returns how many went. */
   removeDrawings(ids: readonly string[]): number {
-    return this.drawingManager.removeDrawings(ids);
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
+    const removed = this.drawingManager.removeDrawings(ids);
+    this.syncPointerGestureState(hadGesture);
+    return removed;
   }
 
   /**
@@ -3261,7 +3270,9 @@ export class Chart {
   }
 
   setDrawingVisible(id: string, visible: boolean): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setDrawingVisible(id, visible);
+    this.syncPointerGestureState(hadGesture);
   }
 
   setDrawingLocked(id: string, locked: boolean): void {
@@ -3270,7 +3281,9 @@ export class Chart {
 
   /** Show or hide several drawings (a selection, say) as one undo step. */
   setDrawingsVisible(ids: readonly string[], visible: boolean): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setDrawingsVisible(ids, visible);
+    this.syncPointerGestureState(hadGesture);
   }
 
   /** Lock or unlock several drawings as one undo step. */
@@ -3279,7 +3292,9 @@ export class Chart {
   }
 
   clearDrawings(): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.clearDrawings();
+    this.syncPointerGestureState(hadGesture);
     this.dropOrphanDrawingAlerts();
   }
 
@@ -3455,7 +3470,9 @@ export class Chart {
   }
 
   hideAllDrawings(): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.hideAllDrawings();
+    this.syncPointerGestureState(hadGesture);
   }
 
   showAllDrawings(): void {
@@ -4419,9 +4436,7 @@ export class Chart {
     if (timeframe !== previous && computes && this.indicatorEngine.readsInterval()) this.announceIndicatorUpdate(0);
     const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setTimeframe(timeframe);
-    if (hadGesture && !this.drawingManager.hasActivePointerGesture()) {
-      this.interactionManager.cancelActiveGesture();
-    }
+    this.syncPointerGestureState(hadGesture);
     if (timeframe === previous) return;
     this.announcedTimeframe = timeframe;
     if (timeframe) this.eventBus.emit('timeframeChange', { timeframe, previous });
@@ -6665,7 +6680,10 @@ export class Chart {
   }
 
   setDrawingGroupVisible(groupId: string, visible: boolean): boolean {
-    return this.afterDrawingChange(this.drawingManager.setGroupVisible(groupId, visible));
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
+    const changed = this.drawingManager.setGroupVisible(groupId, visible);
+    this.syncPointerGestureState(hadGesture);
+    return this.afterDrawingChange(changed);
   }
 
   setDrawingGroupLocked(groupId: string, locked: boolean): boolean {

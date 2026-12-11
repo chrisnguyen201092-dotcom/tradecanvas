@@ -577,8 +577,37 @@ export class DrawingManager {
         this.record({ type: 'drawingModify', before, after: cloneDrawing(d) });
       }
     });
-    if (flags.visible === false) this.deselect(drawings.map((d) => d.id));
+    if (flags.visible === false) {
+      this.deselect(drawings.map((d) => d.id));
+      this.reconcileActiveGestureWithVisibility();
+    }
     this.requestRender?.();
+  }
+
+  /** Ensure any in-flight copy or move/resize gesture still references visible/existing sources. */
+  private reconcileActiveGestureWithVisibility(): void {
+    if (this.pendingCopy && !this.isShown(this.pendingCopy.id)) {
+      this.pendingCopy = null;
+    }
+    if (
+      this.copies &&
+      this.copies.some((id) => {
+        const copy = this.drawings.find((d) => d.id === id);
+        const srcId = this.copyOriginIds.get(id);
+        return !copy || !this.shown(copy) || !srcId || !this.isShown(srcId);
+      })
+    ) {
+      this.dropCopyGesture();
+    }
+    if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
+      const selected = this.getSelectedDrawingIds();
+      if (selected.length === 0 || selected.some((id) => !this.isShown(id))) {
+        this.cancelActiveDrawingGesture();
+      }
+    }
+    if (this.state === 'selected' && this.selection.primary === null) {
+      this.state = 'idle';
+    }
   }
 
   lockAllDrawings(): void {
@@ -604,25 +633,7 @@ export class DrawingManager {
   setTimeframe(timeframe: string | null): void {
     if (timeframe === this.timeframe) return;
     this.timeframe = timeframe;
-    if (this.pendingCopy && !this.isShown(this.pendingCopy.id)) {
-      this.pendingCopy = null;
-    }
-    if (
-      this.copies &&
-      this.copies.some((id) => {
-        const copy = this.drawings.find((d) => d.id === id);
-        const srcId = this.copyOriginIds.get(id);
-        return !copy || !this.shown(copy) || (srcId !== undefined && !this.isShown(srcId));
-      })
-    ) {
-      this.dropCopyGesture();
-    }
-    if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
-      const selected = this.getSelectedDrawingIds();
-      if (selected.length === 0 || selected.some((id) => !this.isShown(id))) {
-        this.cancelActiveDrawingGesture();
-      }
-    }
+    this.reconcileActiveGestureWithVisibility();
     this.deselect(this.drawings.filter((d) => !this.shown(d)).map((d) => d.id));
     if (this.state === 'selected' && this.selection.primary === null) {
       this.state = 'idle';
@@ -1040,13 +1051,26 @@ export class DrawingManager {
   /** Let go after a copy-drag: the copies, where they ended, are made as one undo step. */
   private endCopy(): void {
     const ids = this.copies!;
+    const originIds = this.copyOriginIds;
+    const allAuthorized = ids.every((id) => {
+      const copy = this.drawings.find((d) => d.id === id);
+      const srcId = originIds.get(id);
+      return Boolean(copy && this.shown(copy) && srcId && this.isShown(srcId));
+    });
     this.copies = null;
     this.copiedFrom = [];
     this.drag.end();
-    this.state = 'selected';
     const sources = this.copySources;
     this.copySources = new Map();
     this.copyOriginIds = new Map();
+    if (!allAuthorized) {
+      this.drawings = this.drawings.filter((d) => !ids.includes(d.id));
+      this.deselect(ids);
+      this.state = this.selection.primary !== null ? 'selected' : 'idle';
+      this.requestRender?.();
+      return;
+    }
+    this.state = 'selected';
     const made = ids.map((id) => this.drawings.find((d) => d.id === id)).filter((d): d is DrawingState => d !== undefined);
     // Dragged back onto the original: no copy lying on top of it.
     if (made.every((d) => { const from = sources.get(d.id); return !!from && sameAnchors(d.anchors, from); })) {
@@ -1373,7 +1397,10 @@ export class DrawingManager {
   /** Show or hide a group; hidden, it leaves the selection. */
   setGroupVisible(groupId: string, visible: boolean): boolean {
     const changed = this.updateGroup(groupId, (d) => { d.visible = visible; });
-    if (changed && !visible) this.deselect(this.drawings.filter((d) => d.group?.id === groupId).map((d) => d.id));
+    if (changed && !visible) {
+      this.deselect(this.drawings.filter((d) => d.group?.id === groupId).map((d) => d.id));
+      this.reconcileActiveGestureWithVisibility();
+    }
     return changed;
   }
 
@@ -1637,6 +1664,10 @@ export class DrawingManager {
   }
 
   removeDrawing(id: string): void {
+    if (this.copies?.includes(id)) {
+      this.dropCopyGesture();
+      return;
+    }
     if (this.hoverDrawing === id) this.clearHover();
     const index = this.drawings.findIndex((d) => d.id === id);
     const removed = this.drawings[index];
@@ -1651,6 +1682,7 @@ export class DrawingManager {
     }
     this.deselect([id]);
     this.edits.delete(id);
+    this.reconcileActiveGestureWithVisibility();
     this.eventCallback?.('drawingRemove', { id });
     this.requestRender?.();
   }
