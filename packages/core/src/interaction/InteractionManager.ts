@@ -97,6 +97,7 @@ export class InteractionManager {
   private demoInking = false;
   private keyboardEnabled = true;
   private onWheelPan: ((deltaPx: number) => void) | null = null;
+  private cancelOverlayGesture: (() => void) | null = null;
   private onAltClick: ((pos: Point) => void) | null = null;
   private onEscape: (() => void) | null = null;
   private onConfirm: (() => boolean) | null = null;
@@ -169,6 +170,11 @@ export class InteractionManager {
 
   /** Horizontal pan handler invoked by Shift+Wheel navigation. */
   setWheelPanHandler(handler: ((deltaPx: number) => void) | null): void { this.onWheelPan = handler; }
+
+  /** Cancel any in-flight box selection, demo stroke, or hover drag cursor from a host Escape action. */
+  cancelActiveGesture(): void {
+    this.cancelOverlayGesture?.();
+  }
 
   /** The CSS cursor over the chart where nothing else asks for one. Shown at once where it was showing. */
   setIdleCursor(css: string): void {
@@ -922,7 +928,22 @@ export class InteractionManager {
       }
     };
     // Keys let go in another window never reach this one.
-    const onWindowBlur = () => this.drawingManager?.setModifiers({ ctrl: false, shift: false });
+    const cancelGesture = () => {
+      this.drawingManager?.setModifiers({ ctrl: false, shift: false });
+      if (this.demoInking) {
+        this.demoInking = false;
+        this.crosshairHandler?.endDemoStroke();
+      }
+      if (this.boxSelecting && this.boxSelectHandlers) {
+        this.boxSelecting = false;
+        this.boxSelectHandlers.cancel();
+      }
+      endPress();
+      setCursor(idleCursor());
+      this.onOverlayDirty?.(true);
+    };
+    this.cancelOverlayGesture = cancelGesture;
+    const onWindowBlur = () => cancelGesture();
 
     const onKeyDown = (e: KeyboardEvent) => {
       onModifierKey(e);
@@ -1269,6 +1290,7 @@ export class InteractionManager {
     if (lastPressedChart === this.element) lastPressedChart = null;
     for (const remove of this.boundHandlers) remove();
     this.boundHandlers = [];
+    this.cancelOverlayGesture = null;
     this.cachedRect = null;
     this.clearLongPress();
     this.holding = false;

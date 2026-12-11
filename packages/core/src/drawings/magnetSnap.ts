@@ -53,7 +53,7 @@ export function snapToValues(
   if (mode === 'none' || bars.length === 0) return { time, price };
   const useTimestamps = !!(viewport?.data && viewport.data.length > 0);
   const idx = Math.round(useTimestamps ? timestampToBarIndex(time, bars) : time);
-  if (idx < 0 || idx > bars.length - 1) return { time, price };
+  if (!(idx >= 0 && idx < bars.length)) return { time, price };
   const snappedTime = useTimestamps ? bars[idx].time : idx;
   const candidates = valuesAt(idx).filter((v) => Number.isFinite(v));
   if (candidates.length === 0) return { time: snappedTime, price };

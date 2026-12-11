@@ -54,5 +54,19 @@ describe('Viewport WP-1.2 Lock Price to Bar Ratio (M-CORE-SCL-002)', () => {
     expect(vp.setLockPriceToBarRatio(true, -1.5)).toBe(false);
     expect(vp.setLockPriceToBarRatio(true, Number.NaN)).toBe(false);
     expect(vp.getLockPriceToBarRatio()).toEqual({ locked: true, ratio: 2.5 });
+
+    // Manual price-axis drag (scalePriceRange) and fitToPrices unlock ratio cleanly
+    vp.scalePriceRange(1.5);
+    expect(vp.getLockPriceToBarRatio()).toEqual({ locked: false, ratio: null });
+
+    // Under logScale, zooming far out keeps priceRange.min > 0 so log scale does not fall back to linear
+    vp.setLogScale(true);
+    vp.setPriceRange(10, 50);
+    vp.setLockPriceToBarRatio(true, 5);
+    vp.zoom(-0.8, 250);
+    expect(vp.getState().priceRange.min).toBeGreaterThan(0);
+
+    vp.fitToPrices(100, 200);
+    expect(vp.getLockPriceToBarRatio()).toEqual({ locked: false, ratio: null });
   });
 });

@@ -312,9 +312,9 @@ export class DrawingManager {
   private snapToOHLC(time: number, price: number, viewport?: ViewportState, paneId?: string): AnchorPoint {
     const mode = this.activeMagnet();
     const bars = mode === 'none' ? [] : this.displayDataGetter?.() ?? this.dataGetter?.() ?? [];
-    // On an indicator pane, its lines' values: the bars' prices mean nothing there.
+    // On an indicator pane, only snap to its plots when snapToIndicators is enabled.
     if (paneId !== undefined) {
-      const valuesAt = this.panes?.valuesAt;
+      const valuesAt = this.snapToIndicators ? this.panes?.valuesAt : undefined;
       return snapToValues(time, price, mode, bars, (i) => valuesAt?.(paneId, i) ?? [], viewport);
     }
     const overlayAt = this.snapToIndicators && this.panes?.valuesAt
@@ -1850,6 +1850,11 @@ export class DrawingManager {
   /** True while a drawing is being moved or reshaped by its handle. */
   isDragging(): boolean {
     return this.state === 'moving' || this.state === 'resizing';
+  }
+
+  /** True while a multi-point drawing is currently being placed interactively. */
+  isCreating(): boolean {
+    return this.state === 'creating' && !!this.creator.current;
   }
 
   /**

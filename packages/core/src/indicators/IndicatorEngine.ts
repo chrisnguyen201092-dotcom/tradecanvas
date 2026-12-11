@@ -488,8 +488,10 @@ export class IndicatorEngine {
       params = rest;
     }
     Object.assign(instance.config.params, params);
-    delete instance.sourceBars;
-    delete instance.lineInput;
+    if (Object.keys(params).length > 0) {
+      delete instance.sourceBars;
+      delete instance.lineInput;
+    }
     const { incoming } = instance;
     if (incoming) Object.assign(incoming.config.params, fittingParams(incoming.plugin.descriptor, params));
     this.order = null;

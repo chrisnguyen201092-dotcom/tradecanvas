@@ -214,4 +214,42 @@ describe('WP-1.3 Drawing Ownership, Magnet M-CORE-DI-005 & Bezier Seams', () => 
     expect(calls).toContain('lineTo');
     expect(calls).toContain('arc');
   });
+
+  it('AREQ-0053 / ATC-061: gates sub-pane valuesAt snapping strictly on setSnapToIndicators and guards NaN time index', () => {
+    const subManager = new DrawingManager();
+    registerBuiltInDrawingTools(subManager);
+    const subBars = Array.from({ length: 20 }, (_, i) => ({
+      time: 1000 + i * 60, open: 50, high: 55, low: 45, close: 50, volume: 10,
+    }));
+    subManager.setDataGetter(() => subBars);
+    const subVp = {
+      ...linVp,
+      data: subBars,
+      priceRange: { min: 0, max: 100 },
+      chartRect: { x: 0, y: 0, width: 400, height: 200 },
+    };
+    subManager.setPanes({
+      paneAt: () => 'rsi_1',
+      viewportOf: (id) => (id === 'rsi_1' ? subVp : null),
+      valuesAt: (id) => (id === 'rsi_1' ? [70] : []),
+    });
+    subManager.setMagnetMode('strong');
+
+    // When snapToIndicators = false, sub-pane indicator value 70 must NOT snap
+    subManager.setSnapToIndicators(false);
+    subManager.setActiveTool('trendLine');
+    subManager.onPointerDown({ x: 50, y: 100 }, subVp); // price = 50, 40px from RSI 70
+    subManager.onPointerDown({ x: 100, y: 100 }, subVp);
+    expect(subManager.getDrawings()[0].anchors[0].price).toBeCloseTo(50, 6);
+
+    // When snapToIndicators = true, Strong Magnet snaps to sub-pane plot value 70
+    subManager.setSnapToIndicators(true);
+    subManager.setActiveTool('trendLine');
+    subManager.onPointerDown({ x: 50, y: 100 }, subVp);
+    subManager.onPointerDown({ x: 100, y: 100 }, subVp);
+    expect(subManager.getDrawings()[1].anchors[0].price).toBeCloseTo(70, 6);
+
+    // NaN time/index in snapToValues must return gracefully without TypeError
+    expect(snapToValues(Number.NaN, 50, 'strong', subBars, () => [70])).toEqual({ time: Number.NaN, price: 50 });
+  });
 });

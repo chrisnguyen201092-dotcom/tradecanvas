@@ -161,4 +161,29 @@ describe('WP-1.1 CrosshairHandler & cursorKinds', () => {
     expect(demoCss).toContain('data:image/svg+xml');
     expect(decodeURIComponent(demoCss)).toMatch(/#ef4444|ef4444/i);
   });
+
+  it('M-CORE-NAV-001 N=0 guard & horizontal barHighlight isolation: zero-bar chart emits null index and horizontal cursor never paints vertical tint', async () => {
+    const cb = vi.fn();
+    const emptyHandler = new CrosshairHandler();
+    emptyHandler.setData([]);
+    emptyHandler.setCallback(cb);
+    emptyHandler.onPointerMove({ x: 29.0, y: 120 });
+    const spyEmpty = createCanvasSpy();
+    emptyHandler.render(spyEmpty.ctx, mCoreViewport, lightTheme);
+    await Promise.resolve();
+    // Never emits fake barIndex = 0 on N = 0 empty series
+    for (const [barIdx] of cb.mock.calls) {
+      expect(barIdx).toBeNull();
+    }
+
+    // Horizontal cursor + barHighlight=true MUST NOT call fillRect vertical column highlight
+    const horizHandler = new CrosshairHandler();
+    horizHandler.setData(bars);
+    horizHandler.setCursor('horizontal');
+    horizHandler.setBarHighlight(true);
+    horizHandler.onPointerMove({ x: 29.0, y: 120 });
+    const spyHoriz = createCanvasSpy();
+    horizHandler.render(spyHoriz.ctx, mCoreViewport, lightTheme);
+    expect(spyHoriz.fillRects).toHaveLength(0);
+  });
 });

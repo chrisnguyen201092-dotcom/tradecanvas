@@ -336,7 +336,7 @@ export class CrosshairHandler {
     // instead of welding the line to the last bar.
     const slot = xToBarIndex(x, viewport);
     const length = this.series().length;
-    const barIndex = Math.max(0, Math.min(length - 1, slot));
+    const barIndex = length > 0 ? Math.max(0, Math.min(length - 1, slot)) : null;
     const onBar = slot >= 0 && slot < length;
 
     if (this.magnetMode) {
@@ -344,17 +344,18 @@ export class CrosshairHandler {
     }
 
     // Defer callback — only fire if bar changed, and fire AFTER render via microtask
-    if (barIndex !== this.lastCallbackBarIndex) {
+    const trackedIndex = barIndex ?? -2;
+    if (trackedIndex !== this.lastCallbackBarIndex) {
       this.pendingBarIndex = barIndex;
       this.pendingPoint = { x, y };
-      this.lastCallbackBarIndex = barIndex;
+      this.lastCallbackBarIndex = trackedIndex;
       this.scheduleCallback();
     }
     if (!inPlot || !lines) return;
 
     const looks = crosshairLooks(theme);
-    // Optional column highlight tint — strictly decoupled from magnetMode/bar-center X snap.
-    if (this.barHighlight && onBar) drawBarTint(ctx, x, viewport, looks.vertical.color);
+    // Optional column highlight tint — strictly decoupled from magnetMode/bar-center X snap, skipped on horizontal cursor.
+    if (this.barHighlight && onBar && this.drawsVerticalLine()) drawBarTint(ctx, x, viewport, looks.vertical.color);
 
     // Draw crosshair lines — minimal work, no DOM, no allocations
     if (this.drawsVerticalLine()) {

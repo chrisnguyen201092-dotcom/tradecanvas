@@ -522,11 +522,18 @@ export class Viewport {
     const span = (h / unit) * this.lockedPriceToBarRatio;
     if (!Number.isFinite(span) || !(span > 0)) return;
     const mid = (this.state.priceRange.min + this.state.priceRange.max) / 2;
-    this.state.priceRange = { min: mid - span / 2, max: mid + span / 2 };
+    const rawMin = mid - span / 2;
+    if (this.isLogScale() && rawMin <= 0) {
+      const safeMin = 1e-9;
+      this.state.priceRange = { min: safeMin, max: safeMin + span };
+    } else {
+      this.state.priceRange = { min: rawMin, max: mid + span / 2 };
+    }
     this.invalidate();
   }
 
   fitToPrices(min: number, max: number): void {
+    this.lockedPriceToBarRatio = null;
     this.state.priceRange = fitPriceRange(min, max, this.margins, this.isLogScale());
     this.invalidate();
   }
@@ -556,6 +563,7 @@ export class Viewport {
    */
   scalePriceRange(factor: number): void {
     if (!Number.isFinite(factor) || factor <= 0) return;
+    this.lockedPriceToBarRatio = null;
     const { min, max } = this.state.priceRange;
     const mid = (min + max) / 2;
     const half = (max - min) / 2;

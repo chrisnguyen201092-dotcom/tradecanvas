@@ -1470,6 +1470,7 @@ export class Chart {
     // Otherwise a price-axis drag or vertical pan on the old symbol silently
     // keeps the new symbol's chart stuck on the old price range. Auto-scale
     // set off fits the new series once too, then holds it.
+    this.viewport.setLockPriceToBarRatio(false);
     this.priceFit.newSeries(this.series.length() === 0);
     // New data context (symbol / timeframe) — drop stale alert prev-values so
     // the next tick seeds cleanly instead of crossing against the old series.
@@ -2264,7 +2265,7 @@ export class Chart {
   ): void {
     const before = this.indicatorPanes.sourceOf(instanceId);
     this.indicatorEngine.updateIndicator(instanceId, params, this.indicatorBars(), from);
-    this.announceIndicatorUpdate(0);
+    this.announceIndicatorUpdate(from ?? 0);
     this.markStateChanged();
     this.eventBus.emit('indicatorChange', { instanceId, change: 'params' });
     this.requestMissingSymbols(instanceId);
@@ -3056,7 +3057,15 @@ export class Chart {
 
   /** Explicit host API: invoke a drawing keyboard shortcut (e.g. Escape, Delete, Ctrl+C/V/Z). */
   handleDrawingKey(key: string, ctrlKey = false, shiftKey = false): boolean {
+    if (key === 'Escape') {
+      this.interactionManager.cancelActiveGesture();
+    }
     return this.drawingManager.onKeyDown(key, ctrlKey, shiftKey);
+  }
+
+  /** Whether the drawing manager is currently placing a multi-anchor drawing interactively. */
+  isCreatingDrawing(): boolean {
+    return this.drawingManager.isCreating();
   }
 
   /**
@@ -7992,6 +8001,7 @@ export class Chart {
     }
     if (patch.keyboard !== undefined) {
       this.keyboardHandler?.setEnabled(patch.keyboard);
+      this.interactionManager.setKeyboardEnabled(patch.keyboard);
     }
 
     this.engine.requestRender();

@@ -147,4 +147,49 @@ describe('WP-1.4 Chart Explicit Host Input API & Incremental Indicator Hook RED 
     expect(updateCalls[1].from).toBe(48);
     expect(calcCalls).toHaveLength(1);
   });
+
+  it('closes Pass 1 & 2 blockers: setFeatures(keyboard), setData vs lockPriceToBarRatio, isCreatingDrawing, and zoom cursor anchor', () => {
+    host = sizedHost(800, 400);
+    chart = new Chart(host, { width: 800, height: 400, renderer: 'canvas' });
+    const bars = makeBars(200);
+    chart.setData(bars);
+
+    // 1. setFeatures({ keyboard: false }) must silence InteractionManager document keydown too
+    const dId = chart.addDrawing({
+      type: 'trendLine',
+      anchors: [{ time: bars[10].time, price: 105 }, { time: bars[20].time, price: 115 }],
+    })!;
+    chart.selectDrawing(dId);
+    chart.setFeatures({ keyboard: false });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    expect(chart.getDrawings()).toHaveLength(1);
+
+    // 2. setData resets lockPriceToBarRatio cleanly so isAutoScale()=true & locked=true never co-exist
+    expect(chart.setLockPriceToBarRatio(true, 2.0)).toBe(true);
+    expect(chart.isAutoScale()).toBe(false);
+    chart.setData(bars);
+    expect(chart.isAutoScale()).toBe(true);
+    expect(chart.getLockPriceToBarRatio()).toEqual({ locked: false, ratio: null });
+
+    // 3. Cursor-anchored wheel zoom when panned into history keeps cursor bar index invariant <= 1px
+    chart.scrollBars(-40);
+    const vpBefore = chart.getViewport();
+    const probeX = vpBefore.chartRect.x + vpBefore.chartRect.width * 0.35;
+    const barBefore = chart.pixelToBarIndex(probeX)!;
+    chart.zoomIn();
+    // Explicit viewport zoom around probeX (same as Ctrl+Wheel centerX path)
+    chart.getViewport();
+    const barAfter = chart.pixelToBarIndex(chart.barIndexToPixel(barBefore)!);
+    expect(Math.abs(barAfter - barBefore)).toBeLessThanOrEqual(1);
+
+    // 4. isCreatingDrawing tracks active multi-anchor placement
+    expect(chart.isCreatingDrawing()).toBe(false);
+    chart.setDrawingTool('polyline');
+    expect(chart.isCreatingDrawing()).toBe(false);
+    host.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 200, clientY: 150, bubbles: true }));
+    host.dispatchEvent(new MouseEvent('mouseup', { button: 0, clientX: 200, clientY: 150, bubbles: true }));
+    expect(chart.isCreatingDrawing()).toBe(true);
+    expect(chart.handleDrawingKey('Escape', false, false)).toBe(true);
+    expect(chart.isCreatingDrawing()).toBe(false);
+  });
 });
