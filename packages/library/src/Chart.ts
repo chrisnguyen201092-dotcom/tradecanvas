@@ -1159,9 +1159,13 @@ export class Chart {
     }));
     if (this.features.zooming) {
       this.interactionManager.setZoomHandler(
-        new ZoomHandler((delta, centerX) => {
+        new ZoomHandler((delta, centerX, anchorCursor) => {
           // The pointer is in chart coordinates; zoom anchors in plot ones.
-          this.viewport.zoom(delta, centerX - this.viewport.getState().chartRect.x);
+          this.viewport.zoom(
+            delta,
+            centerX - this.viewport.getState().chartRect.x,
+            anchorCursor ? { anchorCursor: true } : undefined,
+          );
           this.updateViewportAndRender();
         }),
       );
@@ -5038,15 +5042,17 @@ export class Chart {
   /** Map a vertical CSS pixel coordinate to price on the main pane or a named sub-pane. */
   pixelToPrice(y: number, paneId?: string): number | null {
     if (!Number.isFinite(y)) return null;
+    if (this.getDisplayData().length === 0) return null;
     const vs = this.viewportForPane(paneId);
     if (!vs || !(vs.chartRect.height > 0)) return null;
     const p = yToPrice(y, vs);
     return Number.isFinite(p) ? p : null;
   }
 
-  /** Map a price to a vertical CSS pixel coordinate; returns null when non-finite or non-positive under log scale. */
+  /** Map a price to a vertical CSS pixel coordinate; returns null when empty, non-finite, or non-positive under log scale. */
   priceToPixel(price: number, paneId?: string): number | null {
     if (!Number.isFinite(price)) return null;
+    if (this.getDisplayData().length === 0) return null;
     const vs = this.viewportForPane(paneId);
     if (!vs || !(vs.chartRect.height > 0)) return null;
     if (vs.logScale && vs.priceRange.min > 0 && vs.priceRange.max > 0 && price <= 0) return null;
@@ -5054,9 +5060,10 @@ export class Chart {
     return Number.isFinite(y) ? y : null;
   }
 
-  /** Map a horizontal CSS pixel coordinate to the rounded bar index (extrapolates into whitespace). */
+  /** Map a horizontal CSS pixel coordinate to the rounded bar index (extrapolates into whitespace; null when N=0). */
   pixelToBarIndex(x: number): number | null {
     if (!Number.isFinite(x)) return null;
+    if (this.getDisplayData().length === 0) return null;
     const vs = this.getViewport();
     const unit = vs.barWidth + vs.barSpacing;
     if (!(unit > 0)) return null;
@@ -5064,9 +5071,10 @@ export class Chart {
     return Number.isFinite(idx) ? idx : null;
   }
 
-  /** Map a bar index (including future whitespace slots) to its horizontal pixel center. */
+  /** Map a bar index (including future whitespace slots) to its horizontal pixel center (null when N=0). */
   barIndexToPixel(index: number): number | null {
     if (!Number.isFinite(index)) return null;
+    if (this.getDisplayData().length === 0) return null;
     const vs = this.getViewport();
     const unit = vs.barWidth + vs.barSpacing;
     if (!(unit > 0)) return null;

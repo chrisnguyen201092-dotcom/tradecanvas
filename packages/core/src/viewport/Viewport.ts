@@ -631,7 +631,7 @@ export class Viewport {
     this.updateVisibleRange();
   }
 
-  zoom(delta: number, centerX: number): void {
+  zoom(delta: number, centerX: number, options?: { anchorCursor?: boolean }): void {
     const barUnit = this.state.barWidth + this.state.barSpacing;
     // Classic: above the floor the bar grows or shrinks and the gap stays, as
     // it always has; below it, and golden at every size, the whole slot scales.
@@ -642,12 +642,12 @@ export class Viewport {
     const newBarUnit = clamp(wanted, this.minUnit(), this.maxUnit());
     if (newBarUnit === barUnit) return;
 
-    const atEnd = this.isAtEnd();
+    const atEnd = !options?.anchorCursor && this.isAtEnd();
     const centerBarIndex = (this.state.offset + centerX) / barUnit;
 
     this.applyUnit(newBarUnit);
-    // Zooming at the live edge keeps the newest bar pinned there, instead of
-    // drifting off it and silently stopping the follow of new bars.
+    // Zooming at the live edge keeps the newest bar pinned there unless focused
+    // cursor-anchored zoom (Ctrl/⌘+Wheel) explicitly anchors under the pointer.
     this.state.offset = atEnd ? this.endOffset() : centerBarIndex * newBarUnit - centerX;
     this.invalidate();
 

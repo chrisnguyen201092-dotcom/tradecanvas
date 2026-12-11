@@ -1153,8 +1153,21 @@ export class DrawingManager {
 
   setDrawings(states: DrawingState[], { preserveGesture = false }: { preserveGesture?: boolean } = {}): void {
     if (!preserveGesture) this.dropCopyGesture();
-    reserveIds(states);
-    this.drawings = this.upgradeLegacyAnchors(states).map((given) => {
+    const liveCopies = preserveGesture && this.copies
+      ? this.copies
+        .map((id) => this.drawings.find((d) => d.id === id))
+        .filter((d): d is DrawingState => d !== undefined)
+      : [];
+    const liveCopyIds = new Set(liveCopies.map((d) => d.id));
+    // Deduplicate incoming states by id (last wins) and keep active in-flight copy objects authoritative.
+    const dedupedById = new Map<string, DrawingState>();
+    for (const st of states) {
+      if (liveCopyIds.has(st.id)) continue;
+      dedupedById.set(st.id, st);
+    }
+    const normalizedStates = [...dedupedById.values()];
+    reserveIds(normalizedStates);
+    const nextDrawings = this.upgradeLegacyAnchors(normalizedStates).map((given) => {
       // A name is kept as `updateDrawing` keeps one: trimmed, cut to length, none when blank.
       const named = given.name === undefined || given.name === cleanDrawingName(given.name) ? given : withName(given, cleanDrawingName(given.name));
       const d = this.onScreen(named.type) ? { ...named, anchors: clampScreenPoints(named.anchors) } : named;
@@ -1169,8 +1182,16 @@ export class DrawingManager {
         intervals: cleanIntervals(d.intervals) ?? undefined,
       };
     });
+    if (liveCopies.length > 0) {
+      nextDrawings.push(...liveCopies);
+      reserveIds(liveCopies);
+    }
+    this.drawings = nextDrawings;
     // What was selected or being edited may be gone, or no longer shown.
     const byId = new Map(this.drawings.map((d) => [d.id, d]));
+    if (this.pendingCopy && !byId.has(this.pendingCopy.id)) {
+      this.pendingCopy = null;
+    }
     this.deselect(this.getSelectedDrawingIds().filter((id) => {
       const drawing = byId.get(id);
       return !drawing || !this.shown(drawing);

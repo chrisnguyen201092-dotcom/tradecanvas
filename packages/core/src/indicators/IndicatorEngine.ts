@@ -487,8 +487,9 @@ export class IndicatorEngine {
       const { [name]: _ignored, ...rest } = params;
       params = rest;
     }
+    const hasParamUpdates = Object.keys(params).length > 0;
     Object.assign(instance.config.params, params);
-    if (Object.keys(params).length > 0) {
+    if (hasParamUpdates) {
       delete instance.sourceBars;
       delete instance.lineInput;
     }
@@ -496,9 +497,11 @@ export class IndicatorEngine {
     if (incoming) Object.assign(incoming.config.params, fittingParams(incoming.plugin.descriptor, params));
     this.order = null;
     if (!data) return;
+    // Any parameter change invalidates prior incremental history; recompute full history for the instance & dependents.
+    const recalcFrom = hasParamUpdates ? undefined : from;
     const affected = new Set([instanceId, ...this.getDependents(instanceId)]);
     for (const each of this.ordered()) {
-      if (affected.has(each.config.instanceId)) this.compute(each, data, from);
+      if (affected.has(each.config.instanceId)) this.compute(each, data, recalcFrom);
     }
   }
 
@@ -610,7 +613,9 @@ export class IndicatorEngine {
     }
     const prev = instance.output;
     let next: IndicatorOutput | null = null;
-    if (from !== undefined && from > 0 && prev && plugin.update) next = plugin.update(bars, config, prev, from, this.computeContext);
+    if (from !== undefined && from > 0 && from < data.length && prev && plugin.update) {
+      next = plugin.update(bars, config, prev, from, this.computeContext);
+    }
     instance.changedFrom = next ? Math.max(0, from! - (plugin.revisesBefore?.(config) ?? 0)) : 0;
     instance.output = next ?? plugin.calculate(bars, config, this.computeContext);
   }

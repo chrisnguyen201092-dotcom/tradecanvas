@@ -918,7 +918,7 @@ export class InteractionManager {
       if (this.pageScroll && !e.ctrlKey) return;
       e.preventDefault();
       const pos = this.getMousePos(e);
-      this.zoomHandler.onWheel(e.deltaY, pos);
+      this.zoomHandler.onWheel(e.deltaY, pos, e.ctrlKey || e.metaKey);
     };
 
     // Shift or Ctrl/⌘ pressed or let go without moving the pointer still counts.

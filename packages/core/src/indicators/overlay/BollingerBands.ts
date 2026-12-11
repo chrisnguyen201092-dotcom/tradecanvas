@@ -19,41 +19,37 @@ export class BollingerBandsIndicator extends IndicatorBase {
     ],
   };
 
+  private computeWindow(data: DataSeries, endIndex: number, period: number, stdDevMult: number): IndicatorValue {
+    const start = endIndex - period + 1;
+    let sum = 0;
+    for (let j = start; j <= endIndex; j++) {
+      sum += data[j].close;
+    }
+    const sma = sum / period;
+    // Two-pass centered variance avoids catastrophic cancellation (sumSq - sma^2) at high futures prices.
+    let devSq = 0;
+    for (let j = start; j <= endIndex; j++) {
+      const d = data[j].close - sma;
+      devSq += d * d;
+    }
+    const stdDev = Math.sqrt(Math.max(0, devSq / period));
+    return {
+      middle: sma,
+      upper: sma + stdDevMult * stdDev,
+      lower: sma - stdDevMult * stdDev,
+    };
+  }
+
   calculate(data: DataSeries, config: IndicatorConfig): IndicatorOutput {
     const period = getIntParam(config, 'period', 20, 1);
     const stdDevMult = getNumberParam(config, 'stdDev', 2);
     const values = new IndicatorValueMap();
     const series: (IndicatorValue | null)[] = new Array(data.length).fill(null);
 
-    // Running sum and sum-of-squares for O(n) calculation
-    let sum = 0;
-    let sumSq = 0;
-
-    for (let i = 0; i < data.length; i++) {
-      const c = data[i].close;
-      sum += c;
-      sumSq += c * c;
-
-      if (i >= period) {
-        const old = data[i - period].close;
-        sum -= old;
-        sumSq -= old * old;
-      }
-
-      if (i >= period - 1) {
-        const sma = sum / period;
-        // variance = E[x²] - (E[x])²
-        const variance = sumSq / period - sma * sma;
-        const stdDev = Math.sqrt(Math.max(0, variance));
-
-        const val: IndicatorValue = {
-          middle: sma,
-          upper: sma + stdDevMult * stdDev,
-          lower: sma - stdDevMult * stdDev,
-        };
-        values.set(data[i].time, val);
-        series[i] = val;
-      }
+    for (let i = period - 1; i < data.length; i++) {
+      const val = this.computeWindow(data, i, period, stdDevMult);
+      values.set(data[i].time, val);
+      series[i] = val;
     }
     return { values, series };
   }
@@ -64,20 +60,7 @@ export class BollingerBandsIndicator extends IndicatorBase {
     const stdDevMult = getNumberParam(config, 'stdDev', 2);
     for (let i = from; i < data.length; i++) {
       if (i < period - 1) { this.writePoint(prev, data, i, null); continue; }
-      let sum = 0;
-      let sumSq = 0;
-      for (let j = i - period + 1; j <= i; j++) {
-        const c = data[j].close;
-        sum += c;
-        sumSq += c * c;
-      }
-      const sma = sum / period;
-      const stdDev = Math.sqrt(Math.max(0, sumSq / period - sma * sma));
-      this.writePoint(prev, data, i, {
-        middle: sma,
-        upper: sma + stdDevMult * stdDev,
-        lower: sma - stdDevMult * stdDev,
-      });
+      this.writePoint(prev, data, i, this.computeWindow(data, i, period, stdDevMult));
     }
     return prev;
   }

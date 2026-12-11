@@ -1,6 +1,6 @@
 import type { Point } from '@tradecanvas/commons';
 
-export type ZoomCallback = (delta: number, centerX: number) => void;
+export type ZoomCallback = (delta: number, centerX: number, anchorCursor?: boolean) => void;
 
 /**
  * Coalesces rapid wheel events into a single callback per animation frame.
@@ -15,6 +15,7 @@ export class ZoomHandler {
   /** Pinch steps this frame, multiplied: the change in finger distance. */
   private pendingScale = 1;
   private pendingCenterX = 0;
+  private pendingAnchorCursor = false;
   private rafId = 0;
 
   constructor(callback: ZoomCallback, sensitivity = 0.001) {
@@ -22,9 +23,10 @@ export class ZoomHandler {
     this.sensitivity = sensitivity;
   }
 
-  onWheel(deltaY: number, pos: Point): void {
+  onWheel(deltaY: number, pos: Point, anchorCursor = false): void {
     this.pendingDelta += -deltaY * this.sensitivity;
     this.pendingCenterX = pos.x;
+    this.pendingAnchorCursor = this.pendingAnchorCursor || anchorCursor;
     this.schedule();
   }
 
@@ -45,9 +47,11 @@ export class ZoomHandler {
       this.rafId = 0;
       const delta = (1 + this.pendingDelta) * this.pendingScale - 1;
       const cx = this.pendingCenterX;
+      const anchorCursor = this.pendingAnchorCursor;
       this.pendingDelta = 0;
       this.pendingScale = 1;
-      this.callback(delta, cx);
+      this.pendingAnchorCursor = false;
+      this.callback(delta, cx, anchorCursor);
     });
   }
 
