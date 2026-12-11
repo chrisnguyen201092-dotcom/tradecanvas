@@ -1006,7 +1006,7 @@ export class Chart {
     // (or an ancestor) — this prevents the chart from swallowing keystrokes
     // intended for inputs elsewhere on the page.
     this.onWindowKeyDown = (e: KeyboardEvent) => {
-      if (!this.keyboardHandler) return;
+      if (!this.features.keyboard || !this.keyboardHandler) return;
       const active = document.activeElement as HTMLElement | null;
       if (active && active !== this.container && !this.container.contains(active)) {
         return;
@@ -1018,13 +1018,13 @@ export class Chart {
       // A control inside the chart (a button over it) takes its own keys: Space presses it.
       if (active && active !== this.container && active.matches('button, a[href], select, [role="button"], [role="menuitem"]')) return;
       // Comma and period read the bars one at a time.
-      if (this.a11y && this.features.keyboard && (e.key === ',' || e.key === '.') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (this.a11y && (e.key === ',' || e.key === '.') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         this.a11y.readBar(e.key === '.' ? 1 : -1);
         return;
       }
       // With drawings selected, the arrows move them instead of the chart.
-      if (this.nudgeSelectedDrawings(e)) {
+      if (this.handleNudgeKey(e)) {
         e.preventDefault();
         return;
       }
@@ -1119,6 +1119,7 @@ export class Chart {
 
     // Interaction
     this.interactionManager = new InteractionManager(container);
+    this.interactionManager.setKeyboardEnabled(this.features.keyboard);
     if (this.features.panning) {
       // Decides per gesture when a drag also moves the price scale.
       const verticalGate = new VerticalPanGate();
@@ -1141,6 +1142,10 @@ export class Chart {
           () => verticalGate.reset(),
         ),
       );
+      this.interactionManager.setWheelPanHandler((deltaPx) => {
+        this.viewport.scrollBy(deltaPx);
+        this.updateViewportAndRender();
+      });
     }
     // The time axis sits below the panes; the left scale's strip carries
     // overlays' labels only, or mirrors the price scale and scales it.
@@ -2228,15 +2233,37 @@ export class Chart {
 
   /**
    * Change an indicator's inputs. A source that would make it read from its
-   * own lines (through other indicators) is ignored.
+   * own lines (through other indicators) is ignored. Pass `{ from }` when the
+   * caller only modified bars at `[from, length)` so incremental plugins skip O(N) history.
    */
-  updateIndicator(instanceId: string, params: Record<string, number | string | boolean>): void {
-    this.indicatorHistory.record(instanceId, () => this.updateIndicatorNow(instanceId, params));
+  updateIndicator(
+    instanceId: string,
+    params: Record<string, number | string | boolean>,
+    options?: { from?: number },
+  ): void {
+    const from = options?.from;
+    if (from !== undefined && Object.keys(params).length === 0) {
+      this.updateIndicatorNow(instanceId, params, from);
+      return;
+    }
+    this.indicatorHistory.record(instanceId, () => this.updateIndicatorNow(instanceId, params, from));
   }
 
-  private updateIndicatorNow(instanceId: string, params: Record<string, number | string | boolean>): void {
+  /** Recalculate all active indicators globally or incrementally from bar index `from`. */
+  recalculateIndicators(from?: number): void {
+    const bars = this.indicatorBars();
+    if (from === undefined) this.recalcIndicators(bars);
+    else this.recalcIndicatorsFrom(bars, from);
+    this.updateViewportAndRender();
+  }
+
+  private updateIndicatorNow(
+    instanceId: string,
+    params: Record<string, number | string | boolean>,
+    from?: number,
+  ): void {
     const before = this.indicatorPanes.sourceOf(instanceId);
-    this.indicatorEngine.updateIndicator(instanceId, params, this.indicatorBars());
+    this.indicatorEngine.updateIndicator(instanceId, params, this.indicatorBars(), from);
     this.announceIndicatorUpdate(0);
     this.markStateChanged();
     this.eventBus.emit('indicatorChange', { instanceId, change: 'params' });
@@ -3006,16 +3033,42 @@ export class Chart {
   }
 
   /**
+   * Enable or disable TradeCanvas built-in document/window keyboard listeners at runtime
+   * so hosts can own shortcuts exclusively (`features.keyboard = false`).
+   */
+  setKeyboardEnabled(enabled: boolean): void {
+    this.features = { ...this.features, keyboard: enabled };
+    this.keyboardHandler?.setEnabled(enabled);
+    this.interactionManager.setKeyboardEnabled(enabled);
+  }
+
+  /** Whether TradeCanvas built-in keyboard listeners are currently active. */
+  isKeyboardEnabled(): boolean {
+    return this.features.keyboard;
+  }
+
+  /** Explicit host API: nudge unlocked selected drawings by `(dxBars, dyPixels)`. */
+  nudgeSelectedDrawings(dxBars: number, dyPixels: number): boolean {
+    if (!this.features.drawings) return false;
+    const viewport = { ...this.viewport.getState(), data: this.getDisplayData() };
+    return this.drawingManager.nudge(dxBars, dyPixels, viewport);
+  }
+
+  /** Explicit host API: invoke a drawing keyboard shortcut (e.g. Escape, Delete, Ctrl+C/V/Z). */
+  handleDrawingKey(key: string, ctrlKey = false, shiftKey = false): boolean {
+    return this.drawingManager.onKeyDown(key, ctrlKey, shiftKey);
+  }
+
+  /**
    * An arrow key with drawings selected: move them a bar across or a pixel
    * up or down (Shift: ten), one undo step for a run of presses. False when
    * it is not an arrow, or nothing selected can move.
    */
-  private nudgeSelectedDrawings(e: KeyboardEvent): boolean {
+  private handleNudgeKey(e: KeyboardEvent): boolean {
     const step = NUDGE_KEYS[e.key];
     if (!step || !this.features.drawings || e.ctrlKey || e.metaKey || e.altKey) return false;
     const times = e.shiftKey ? NUDGE_SHIFT_STEPS : 1;
-    const viewport = { ...this.viewport.getState(), data: this.getDisplayData() };
-    return this.drawingManager.nudge(step[0] * times, step[1] * times, viewport);
+    return this.nudgeSelectedDrawings(step[0] * times, step[1] * times);
   }
 
   /**

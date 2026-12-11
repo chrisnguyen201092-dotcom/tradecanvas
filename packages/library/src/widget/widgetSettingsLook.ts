@@ -90,7 +90,7 @@ export const APPEARANCE_SECTIONS: readonly LookSection[] = [
   {
     title: 'settings.section.background',
     rows: [
-      row('settings.background', 'background.color'),
+      row('settings.background', 'background.color', 'background.topColor', 'background.bottomColor'),
       row('settings.paneBackground', 'panes.background'),
       row('settings.paneSeparator', 'panes.separatorColor'),
       autoRow('settings.watermark', 'watermark.color', QUIET_TEXT),

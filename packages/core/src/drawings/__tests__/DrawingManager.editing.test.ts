@@ -210,13 +210,15 @@ describe('Ctrl- or ⌘-drag to copy', () => {
   });
 });
 
-describe('Shift on tools that are not lines', () => {
-  it('leaves a box’s corner free', () => {
+describe('Shift on box and circle tools (WP-1.4)', () => {
+  it('constrains rectangle corners to a 1:1 square in screen pixels when Shift is held', () => {
     manager.register(new RectangleTool());
     manager.setModifiers({ ctrl: false, shift: true });
     manager.setActiveTool('rectangle');
     manager.onPointerDown({ x: x(5), y: y(30) }, unitViewport);
     manager.onPointerDown({ x: x(15), y: y(34) }, unitViewport);
-    expect(line().anchors[1].price).toBeCloseTo(34);
+    const dxPx = Math.abs(x(line().anchors[1].time) - x(line().anchors[0].time));
+    const dyPx = Math.abs(y(line().anchors[1].price) - y(line().anchors[0].price));
+    expect(Math.abs(dxPx - dyPx)).toBeLessThanOrEqual(0.5);
   });
 });

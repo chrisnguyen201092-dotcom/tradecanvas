@@ -36,7 +36,7 @@ import { DrawingSelection } from './DrawingSelection.js';
 import { drawAnchorHandles, setHandleFocus, type HandleRef } from './handles.js';
 import { LINE_TINT_FILL, withAlpha } from '@tradecanvas/commons';
 import { DrawingDrag, shiftAnchors, type DragEdit } from './DrawingDrag.js';
-import { constrainedAnchor, keepsAngle } from './drawingEditing.js';
+import { constrainedAnchor, constrainedSquareAnchor, keepsAngle, keepsAspect } from './drawingEditing.js';
 import { clampScreenPoints, isScreenAnchored, offsetScreenPoints, pixelToScreenPoint, screenPointToPixel, shiftScreenPoints } from './screenAnchors.js';
 import { textSize, beginExtent, endExtent, setDrawingPlot, type ExtentRect } from './drawingLook.js';
 import { drawingAxisSpan, isLevelLine, type AxisSpan } from './axisSpan.js';
@@ -331,10 +331,14 @@ export class DrawingManager {
     // A freehand stroke's points are where the hand went; a screen drawing's, where they were put.
     if (this.registry.get(drawing.type)?.descriptor.creation === 'freehand' || this.onScreen(drawing.type)) return undefined;
     return {
+      lockAxis: this.mods.shift,
       handleAt: (pos, d, handle) => {
-        // The point the dragged one is kept at 45° steps from: the one before it, or the next for the first.
-        const other = keepsAngle(d.type) && d.anchors.length >= 2 && handle < d.anchors.length ? d.anchors[handle === 0 ? 1 : handle - 1] : undefined;
-        if (this.mods.shift && other) return constrainedAnchor(other, pos, viewport);
+        if (this.mods.shift && d.anchors.length >= 2 && handle < d.anchors.length) {
+          // The point the dragged one is constrained against: previous anchor, or next for anchor 0.
+          const other = d.anchors[handle === 0 ? 1 : handle - 1];
+          if (other && keepsAngle(d.type)) return constrainedAnchor(other, pos, viewport);
+          if (other && keepsAspect(d.type)) return constrainedSquareAnchor(other, pos, viewport);
+        }
         return this.snapToOHLC(xToTime(pos.x, viewport), yToPrice(pos.y, viewport), viewport, d.paneId);
       },
       snap: (anchor) => this.snapToOHLC(anchor.time, anchor.price, viewport, drawing.paneId),
@@ -1729,10 +1733,11 @@ export class DrawingManager {
     const time = xToTime(pos.x, viewport);
     const price = yToPrice(pos.y, viewport);
     if (this.registry.get(type)?.descriptor.creation === 'freehand') return { time, price };
-    // Shift keeps the next point at 45° steps from the last one; the magnet would pull it off the angle.
+    // Shift constrains angle or 1:1 square aspect from the previous anchor; magnet would pull it off constraint.
     const placed = this.creator.current?.anchors;
     const last = placed && placed.length > 0 ? placed[placed.length - 1] : undefined;
     if (this.mods.shift && last && keepsAngle(type)) return constrainedAnchor(last, pos, viewport);
+    if (this.mods.shift && last && keepsAspect(type)) return constrainedSquareAnchor(last, pos, viewport);
     return this.snapToOHLC(time, price, viewport, paneId);
   }
 
@@ -1788,6 +1793,12 @@ export class DrawingManager {
 
   isEraser(): boolean {
     return this.eraser;
+  }
+
+  /** Erase the topmost unlocked drawing at `pos` in one undo step (used by middle-click delete). */
+  eraseAt(pos: Point, viewport: ViewportState, tolerance = MOUSE_REACH.line): boolean {
+    const scope = this.scopeAt(pos, viewport);
+    return scope ? this.erase(pos, scope, tolerance) : false;
   }
 
   /** The eraser at `pos`: remove the drawing there. A press off any drawing is left to the chart (a pan). */

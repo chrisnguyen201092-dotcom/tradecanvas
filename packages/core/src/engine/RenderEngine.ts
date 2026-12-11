@@ -748,7 +748,7 @@ export class FrameRenderer {
       c.beginPath();
       c.rect(pr.x, pr.y, pr.width, pr.height);
       c.clip();
-      if (ctx.crosshairHandler?.drawsVerticalLine() && looks.vertical.visible) {
+      if ((ctx.crosshairHandler?.drawsVerticalLine?.() ?? ctx.crosshairHandler?.drawsLines?.()) && looks.vertical.visible) {
         c.setLineDash(lineDash(looks.vertical.style, [4, 4], looks.vertical.width));
         c.strokeStyle = looks.vertical.color;
         const column = crispX(c, cx, looks.vertical.width);
@@ -758,7 +758,7 @@ export class FrameRenderer {
         c.lineTo(column.x, pr.y + pr.height);
         c.stroke();
       }
-      if (ctx.crosshairHandler?.drawsHorizontalLine() && looks.horizontal.visible) {
+      if ((ctx.crosshairHandler?.drawsHorizontalLine?.() ?? ctx.crosshairHandler?.drawsLines?.()) && looks.horizontal.visible) {
         c.setLineDash(lineDash(looks.horizontal.style, [4, 4], looks.horizontal.width));
         c.strokeStyle = looks.horizontal.color;
         const row = crispY(c, cursorPos.y, looks.horizontal.width);
@@ -793,7 +793,7 @@ export class FrameRenderer {
       const { precision } = scale;
 
       // The pane's price at the pointer, as the main chart's axis has it: not while the crosshair is hidden.
-      const badge = ctx.crosshairHandler?.drawsPricePill() ?? false;
+      const badge = ctx.crosshairHandler?.drawsPricePill?.() ?? (ctx.crosshairHandler?.getMode?.() !== 'hidden');
       if (badge && cursorPos.x >= pr.x && cursorPos.x <= pr.x + pr.width && cursorPos.y >= pr.y && cursorPos.y <= pr.y + pr.height) {
         const valText = priceScaleText(yToPrice(cursorPos.y, pv), pv, precision, locale);
         c.font = `bold ${theme.font.sizeSmall}px ${theme.font.family}`;

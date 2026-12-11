@@ -286,8 +286,8 @@ export function priceReadoutColors(theme: Theme): { up: string; down: string } {
 /** How each key that isn't the series' reads back from the resolved theme. */
 const READ_BACK: { [K in ChartStyleKey]?: (t: Theme, s: ResolvedChartStyle) => unknown } = {
   'background.color': (t) => t.background,
-  'background.topColor': (_t, s) => s.backgroundGradient?.top ?? null,
-  'background.bottomColor': (_t, s) => s.backgroundGradient?.bottom ?? null,
+  'background.topColor': (t, s) => s.backgroundGradient?.top ?? t.background,
+  'background.bottomColor': (t, s) => s.backgroundGradient?.bottom ?? t.background,
   'panes.background': (_t, s) => s.panes.background,
   'panes.separatorColor': (_t, s) => s.panes.separator,
   'panes.titleColor': (_t, s) => s.panes.title,

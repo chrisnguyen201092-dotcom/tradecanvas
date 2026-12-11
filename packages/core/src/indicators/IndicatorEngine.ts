@@ -478,7 +478,7 @@ export class IndicatorEngine {
    * recomputed. A source that would read, through other indicators, from the
    * instance itself is ignored (the old source stays).
    */
-  updateIndicator(instanceId: string, params: Record<string, number | string | boolean>, data?: DataSeries): void {
+  updateIndicator(instanceId: string, params: Record<string, number | string | boolean>, data?: DataSeries, from?: number): void {
     this.runPending();
     const instance = this.instances.get(instanceId);
     if (!instance) return;
@@ -496,7 +496,7 @@ export class IndicatorEngine {
     if (!data) return;
     const affected = new Set([instanceId, ...this.getDependents(instanceId)]);
     for (const each of this.ordered()) {
-      if (affected.has(each.config.instanceId)) this.compute(each, data);
+      if (affected.has(each.config.instanceId)) this.compute(each, data, from);
     }
   }
 

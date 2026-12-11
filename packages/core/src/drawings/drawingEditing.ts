@@ -20,6 +20,16 @@ export function keepsAngle(type: string): boolean {
   return ANGLE_TOOLS.has(type);
 }
 
+/** Shapes whose second corner/radius Shift locks to a 1:1 square or circle on screen. */
+const BOX_ASPECT_TOOLS: ReadonlySet<string> = new Set([
+  'rectangle', 'rotatedRectangle', 'circle', 'ellipse', 'gannBox', 'gannSquare',
+]);
+
+/** Whether Shift locks `type` to equal screen width and height (square/circle). */
+export function keepsAspect(type: string): boolean {
+  return BOX_ASPECT_TOOLS.has(type);
+}
+
 /**
  * `to`, turned about `from` to the nearest multiple of 45° on screen: flat,
  * upright or diagonal, as far along that direction as the pointer reaches.
@@ -56,6 +66,25 @@ export function constrainedAnchor(from: AnchorPoint, pos: Point, viewport: Viewp
   if (to.y === start.y) return { time, price: from.price };
   const across = timeToX(time, viewport) - start.x;
   return { time, price: yToPrice(start.y + Math.sign(to.y - start.y) * Math.abs(across), viewport) };
+}
+
+/**
+ * The opposite-corner or radius anchor with Shift held on a box/circle tool:
+ * preserves the drag's quadrant while forcing equal width and height in pixels
+ * across both linear and logarithmic scales.
+ */
+export function constrainedSquareAnchor(from: AnchorPoint, pos: Point, viewport: ViewportState): AnchorPoint {
+  const start = anchorToPoint(from, viewport);
+  const dx = pos.x - start.x;
+  const dy = pos.y - start.y;
+  const side = Math.max(Math.abs(dx), Math.abs(dy));
+  if (side === 0) return from;
+  const sx = dx >= 0 ? 1 : -1;
+  const sy = dy >= 0 ? 1 : -1;
+  const time = xToTime(start.x + sx * side, viewport);
+  const across = Math.abs(timeToX(time, viewport) - start.x);
+  if (across === 0) return { time, price: yToPrice(start.y + sy * side, viewport) };
+  return { time, price: yToPrice(start.y + sy * across, viewport) };
 }
 
 /** Where an anchor is on screen. */

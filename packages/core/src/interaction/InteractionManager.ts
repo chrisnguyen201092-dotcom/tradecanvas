@@ -95,6 +95,8 @@ export class InteractionManager {
   } | null = null;
   private boxSelecting = false;
   private demoInking = false;
+  private keyboardEnabled = true;
+  private onWheelPan: ((deltaPx: number) => void) | null = null;
   private onAltClick: ((pos: Point) => void) | null = null;
   private onEscape: (() => void) | null = null;
   private onConfirm: (() => boolean) | null = null;
@@ -160,6 +162,13 @@ export class InteractionManager {
   setPanHandler(handler: PanHandler): void { this.panHandler = handler; this.refreshTouchAction(); }
   setZoomHandler(handler: ZoomHandler): void { this.zoomHandler = handler; this.refreshTouchAction(); }
   setCrosshairHandler(handler: CrosshairHandler): void { this.crosshairHandler = handler; }
+
+  /** Enable or disable the engine's built-in document keyboard listener (host may own shortcuts). */
+  setKeyboardEnabled(enabled: boolean): void { this.keyboardEnabled = enabled; }
+  isKeyboardEnabled(): boolean { return this.keyboardEnabled; }
+
+  /** Horizontal pan handler invoked by Shift+Wheel navigation. */
+  setWheelPanHandler(handler: ((deltaPx: number) => void) | null): void { this.onWheelPan = handler; }
 
   /** The CSS cursor over the chart where nothing else asks for one. Shown at once where it was showing. */
   setIdleCursor(css: string): void {
@@ -633,6 +642,17 @@ export class InteractionManager {
 
     const onMouseDown = (e: MouseEvent) => {
       lastPressedChart = this.element;
+      if (e.button === 1) {
+        if (!onChartSurface(e.target)) return;
+        const vp = getVP();
+        const pos = this.getMousePos(e);
+        if (this.drawingManager && vp && this.drawingManager.eraseAt(pos, vp)) {
+          e.preventDefault();
+          setCursor(hoverCursor(pos));
+          this.onOverlayDirty?.();
+        }
+        return;
+      }
       // Only the primary button starts gestures; right-click belongs to the
       // context menu and must not start a pan underneath it.
       if (e.button !== 0) return;
@@ -879,6 +899,14 @@ export class InteractionManager {
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey && !e.ctrlKey && this.onWheelPan) {
+        const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (rawDelta !== 0) {
+          e.preventDefault();
+          this.onWheelPan(rawDelta);
+          return;
+        }
+      }
       // Nothing to zoom, or a page that scrolls under a plain wheel: the page's.
       if (!this.zoomHandler) return;
       if (this.pageScroll && !e.ctrlKey) return;
@@ -898,6 +926,7 @@ export class InteractionManager {
 
     const onKeyDown = (e: KeyboardEvent) => {
       onModifierKey(e);
+      if (!this.keyboardEnabled) return;
       // Keys pressed in a dialog or menu (a drawing's settings, say) are its own.
       if (focusInOverlay()) return;
       if (e.key === 'Escape' && this.boxSelecting && this.boxSelectHandlers) {

@@ -17,6 +17,8 @@ export interface DragEdit {
   handleAt(pos: Point, drawing: DrawingState, handle: number): AnchorPoint;
   /** An anchor moved to here, snapped by the magnet (it is the price that counts). */
   snap(anchor: AnchorPoint): AnchorPoint;
+  /** When true, locks body translation to the dominant horizontal or vertical axis. */
+  lockAxis?: boolean;
 }
 
 interface Grabbed {
@@ -99,20 +101,25 @@ export class DrawingDrag {
    */
   private translate(pos: Point, viewport: ViewportState, edit?: DragEdit): boolean {
     const start = this.start!;
-    const dx = pos.x - start.x;
+    let dx = pos.x - start.x;
     let dy = pos.y - start.y;
     // A click that wobbles a pixel or two shouldn't nudge the drawing.
     if (Math.hypot(dx, dy) < DRAG_START_PX && this.unmoved()) return true;
+    if (edit?.lockAxis) {
+      if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+      else dx = 0;
+    }
     const barUnit = viewport.barWidth + viewport.barSpacing;
-    const bars = barUnit > 0 ? Math.round(dx / barUnit) : 0;
+    const bars = dx !== 0 && barUnit > 0 ? Math.round(dx / barUnit) : 0;
     const first = this.find(this.grabbed[0].id);
-    const snapped = edit && first && !this.onScreen(first) ? this.snapHeld(bars, dy, viewport, edit) : null;
+    const allowMagnet = edit && (!edit.lockAxis || dy !== 0);
+    const snapped = allowMagnet && first && !this.onScreen(first) ? this.snapHeld(bars, dy, viewport, edit) : null;
     if (snapped) dy += snapped.dy;
     this.grabbed.forEach(({ id, anchors }, i) => {
       const drawing = this.find(id);
       if (!drawing || drawing.locked) return;
       if (this.onScreen(drawing)) {
-        drawing.anchors = shiftScreenPoints(anchors, dx, pos.y - start.y, viewport);
+        drawing.anchors = shiftScreenPoints(anchors, dx, dy, viewport);
         return;
       }
       drawing.anchors = shiftAnchors(anchors, bars, dy, viewport);
