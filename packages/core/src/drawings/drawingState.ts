@@ -10,6 +10,8 @@ export interface DrawingPatch {
   intervals?: IndicatorIntervals | null;
   /** Its own name, trimmed and cut to `MAX_DRAWING_NAME`; null or blank: none, its tool's name. */
   name?: string | null;
+  /** Host-owned metadata persisted atomically in Undo/Redo snapshots; null clears metadata. */
+  meta?: Record<string, unknown> | null;
 }
 
 /**
@@ -55,7 +57,7 @@ export function cloneDrawing(d: DrawingState): DrawingState {
     options: d.options ? cloneOptions(d.options) : undefined,
     intervals: d.intervals ? copyIntervals(d.intervals) : undefined,
     group: d.group ? { ...d.group } : undefined,
-    meta: d.meta ? { ...d.meta } : undefined,
+    meta: d.meta ? structuredClone(d.meta) : undefined,
   };
 }
 

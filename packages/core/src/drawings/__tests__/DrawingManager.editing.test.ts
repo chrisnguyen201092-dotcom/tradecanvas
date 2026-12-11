@@ -52,9 +52,9 @@ describe('the magnet while editing', () => {
     expect(line().anchors[1].price).toBeCloseTo(60);
   });
 
-  it('reaches 50 px with the weak magnet', () => {
-    expect(snapToBar(3, 50 + 45, 'magnet', bars, unitViewport).price).toBe(60);
-    expect(snapToBar(3, 60 + 55, 'magnet', bars, unitViewport).price).toBe(115);
+  it('reaches 22 px with the weak magnet (`M-CORE-DI-005`)', () => {
+    expect(snapToBar(3, 50 + 18, 'magnet', bars, unitViewport).price).toBe(60);
+    expect(snapToBar(3, 60 + 25, 'magnet', bars, unitViewport).price).toBe(85);
   });
 
   it('turns over while Ctrl or ⌘ is held: on when off, off when on', () => {

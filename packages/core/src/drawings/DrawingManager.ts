@@ -165,6 +165,8 @@ export class DrawingManager {
   private toolAllowed: (type: DrawingToolType) => boolean = () => true;
   /** Options new drawings of a tool start with ("save as default"). */
   private toolDefaults = new Map<DrawingToolType, DrawingOptions>();
+  /** Whether Magnet snaps to indicator overlay values in addition to OHLC on the main pane. */
+  private snapToIndicators = false;
   /** Drawings being edited (a settings dialog), with their state when the edit began. */
   private edits = new Map<string, DrawingState>();
   /** Undo actions gathered by `batchUndo`, pushed as one step when it ends. */
@@ -204,18 +206,26 @@ export class DrawingManager {
     return this.magnetMode;
   }
 
+  setSnapToIndicators(enabled: boolean): void {
+    this.snapToIndicators = enabled;
+  }
+
+  getSnapToIndicators(): boolean {
+    return this.snapToIndicators;
+  }
+
   /** The modifier keys held: Ctrl/⌘ turns the magnet over, Shift keeps lines at 45° steps. */
   setModifiers(mods: DrawingModifiers): void {
     this.mods = { ctrl: mods.ctrl, shift: mods.shift };
   }
 
   /**
-   * The magnet as it acts now: Ctrl/⌘ held turns it on when it is off and off
-   * when it is on. Not during a Ctrl/⌘-drag copy, where the key means copy.
+   * The magnet as it acts now: Ctrl/⌘ held turns it on (Weak) when it is off
+   * and off when it is on. Not during a Ctrl/⌘-drag copy, where the key means copy.
    */
   private activeMagnet(): MagnetMode {
     if (!this.mods.ctrl || this.copies) return this.magnetMode;
-    return this.magnetMode === 'none' ? 'strong' : 'none';
+    return this.magnetMode === 'none' ? 'magnet' : 'none';
   }
 
   /**
@@ -298,7 +308,7 @@ export class DrawingManager {
 
   // --- Magnet snap ---
 
-  /** Snap a point being placed to the bar under it (see `snapToBar`), on the bars as drawn (Heikin Ashi, say). */
+  /** Snap a point being placed to the bar under it (plus main overlays when snapToIndicators is on). */
   private snapToOHLC(time: number, price: number, viewport?: ViewportState, paneId?: string): AnchorPoint {
     const mode = this.activeMagnet();
     const bars = mode === 'none' ? [] : this.displayDataGetter?.() ?? this.dataGetter?.() ?? [];
@@ -307,7 +317,10 @@ export class DrawingManager {
       const valuesAt = this.panes?.valuesAt;
       return snapToValues(time, price, mode, bars, (i) => valuesAt?.(paneId, i) ?? [], viewport);
     }
-    return snapToBar(time, price, mode, bars, viewport);
+    const overlayAt = this.snapToIndicators && this.panes?.valuesAt
+      ? (i: number) => this.panes!.valuesAt!('main', i)
+      : undefined;
+    return snapToBar(time, price, mode, bars, viewport, overlayAt);
   }
 
   /**
@@ -723,8 +736,37 @@ export class DrawingManager {
     return this.activeTool;
   }
 
-  setStyle(style: Partial<DrawingStyle>): void {
-    Object.assign(this.activeStyle, style);
+  private defaultActiveStyle(): DrawingStyle {
+    return {
+      color: '#4c8dff',
+      lineWidth: 1,
+      lineStyle: 'solid',
+      fillColor: LINE_TINT_FILL,
+      fillOpacity: 0.12,
+    };
+  }
+
+  /**
+   * Set the active style for newly created drawings. When `reset` is true, omitted
+   * optional fields revert cleanly to defaults instead of bleeding from prior tools.
+   */
+  setStyle(style: Partial<DrawingStyle>, { reset = false }: { reset?: boolean } = {}): void {
+    const base: DrawingStyle = reset ? this.defaultActiveStyle() : { ...this.activeStyle };
+    for (const [k, v] of Object.entries(style) as Array<[keyof DrawingStyle, DrawingStyle[keyof DrawingStyle]]>) {
+      if (v === undefined) delete (base as unknown as Record<string, unknown>)[k];
+      else (base as unknown as Record<string, unknown>)[k] = v;
+    }
+    this.activeStyle = base;
+  }
+
+  /** Replace active drawing style, resetting any omitted keys to base defaults (zero cross-tool bleed). */
+  replaceStyle(style: Partial<DrawingStyle>): void {
+    this.setStyle(style, { reset: true });
+  }
+
+  /** Restore active drawing style to factory defaults. */
+  resetStyle(): void {
+    this.activeStyle = this.defaultActiveStyle();
   }
 
   /** Current style applied to newly created drawings. */
@@ -1105,8 +1147,8 @@ export class DrawingManager {
     return this.drawings;
   }
 
-  setDrawings(states: DrawingState[]): void {
-    this.dropCopyGesture();
+  setDrawings(states: DrawingState[], { preserveGesture = false }: { preserveGesture?: boolean } = {}): void {
+    if (!preserveGesture) this.dropCopyGesture();
     reserveIds(states);
     this.drawings = this.upgradeLegacyAnchors(states).map((given) => {
       // A name is kept as `updateDrawing` keeps one: trimmed, cut to length, none when blank.
@@ -1352,8 +1394,42 @@ export class DrawingManager {
       // An edit (a settings dialog) may yet be cancelled: it lets go on keeping.
       if (!this.edits.has(id) && !this.shown(drawing)) this.deselect([id]);
     }
+    if (patch.meta !== undefined) {
+      if (patch.meta === null || Object.keys(patch.meta).length === 0) delete drawing.meta;
+      else drawing.meta = structuredClone(patch.meta);
+    }
     if (before) this.record({ type: 'drawingModify', before, after: cloneDrawing(drawing) });
     this.eventCallback?.('drawingUpdate', { id });
+    this.requestRender?.();
+    return true;
+  }
+
+  /**
+   * Apply host option/meta/style synchronization directly in-place WITHOUT recording Undo
+   * and WITHOUT calling `dropCopyGesture()` so in-flight Ctrl+Drag clone gestures remain intact.
+   */
+  updateDrawingSilent(
+    id: string,
+    patch: Pick<DrawingPatch, 'options' | 'meta' | 'style'>,
+  ): boolean {
+    const drawing = this.drawings.find((d) => d.id === id);
+    if (!drawing || drawing.locked) return false;
+    if (patch.style) {
+      const nextStyle = { ...drawing.style };
+      for (const [k, v] of Object.entries(patch.style) as Array<[keyof DrawingStyle, DrawingStyle[keyof DrawingStyle]]>) {
+        if (v === undefined) delete (nextStyle as unknown as Record<string, unknown>)[k];
+        else (nextStyle as unknown as Record<string, unknown>)[k] = v;
+      }
+      drawing.style = nextStyle;
+    }
+    if (patch.options) {
+      const options = { ...drawing.options, ...sanitizeDrawingOptions(this.optionDefs(drawing.type), patch.options) };
+      drawing.options = Object.keys(options).length > 0 ? options : undefined;
+    }
+    if (patch.meta !== undefined) {
+      if (patch.meta === null || Object.keys(patch.meta).length === 0) delete drawing.meta;
+      else drawing.meta = structuredClone(patch.meta);
+    }
     this.requestRender?.();
     return true;
   }

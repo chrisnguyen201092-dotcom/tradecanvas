@@ -102,3 +102,50 @@ export function drawAnchorHandles(
   });
   ctx.restore();
 }
+
+/** Sample a cubic Bezier curve `B(t)` across endpoints `p0, p3` and control handles `p1, p2`. */
+export function cubicBezierPoints(
+  p0: Point,
+  p1: Point,
+  p2: Point,
+  p3: Point,
+  steps = 40,
+): Point[] {
+  const n = Math.max(1, Math.round(steps));
+  const pts: Point[] = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const u = 1 - t;
+    const u2 = u * u;
+    const t2 = t * t;
+    pts.push({
+      x: u2 * u * p0.x + 3 * u2 * t * p1.x + 3 * u * t2 * p2.x + t2 * t * p3.x,
+      y: u2 * u * p0.y + 3 * u2 * t * p1.y + 3 * u * t2 * p2.y + t2 * t * p3.y,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Draw dashed tangent control guides `(p0 -> p1)` and `(p3 -> p2)` plus endpoint
+ * and control-point handles for a 4-point cubic Bezier curve (`Double curve` seam).
+ */
+export function drawBezierControlHandles(
+  ctx: CanvasRenderingContext2D,
+  points: readonly [Point, Point, Point, Point],
+  state: DrawingState,
+): void {
+  const [p0, p1, p2, p3] = points;
+  ctx.save();
+  ctx.strokeStyle = withAlpha(state.style.color, 0.55);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ctx.moveTo(p0.x, p0.y);
+  ctx.lineTo(p1.x, p1.y);
+  ctx.moveTo(p3.x, p3.y);
+  ctx.lineTo(p2.x, p2.y);
+  ctx.stroke();
+  ctx.restore();
+  drawAnchorHandles(ctx, state, [p0, p1, p2, p3], { sides: new Set([1, 2]) });
+}

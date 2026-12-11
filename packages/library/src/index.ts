@@ -327,9 +327,9 @@ export { isPriceLevelAlert, MAX_ALERT_BARS, MIN_ALERT_BARS } from '@tradecanvas/
 export { Animator, Easing } from '@tradecanvas/core';
 export type { EasingFn, AnimationOptions } from '@tradecanvas/core';
 
-// Re-export interaction
-export { KeyboardHandler, CrosshairTooltip, formatTooltipTime } from '@tradecanvas/core';
-export type { CrosshairTooltipContext } from '@tradecanvas/core';
+// Re-export interaction & drawing helpers
+export { KeyboardHandler, CrosshairTooltip, formatTooltipTime, snapToBar, snapToValues, MAGNET_REACH_PX, cubicBezierPoints, drawBezierControlHandles } from '@tradecanvas/core';
+export type { CrosshairTooltipContext, MagnetMode } from '@tradecanvas/core';
 
 // Multi-chart grid
 export { ChartGrid } from './grid/ChartGrid.js';

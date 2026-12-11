@@ -4,11 +4,12 @@ import { priceToY, timestampToBarIndex } from '../viewport/ScaleMapping.js';
 /** 'magnet' snaps an anchor to the nearest open, high, low or close within reach; 'strong' always does. */
 export type MagnetMode = 'none' | 'magnet' | 'strong';
 
-/** How near (px) the weak magnet has to be to a price to snap to it. */
-const MAGNET_REACH_PX = 50;
+/** How near (px) the weak magnet has to be to a price to snap to it (`M-CORE-DI-005`). */
+export const MAGNET_REACH_PX = 22;
 
 /**
- * Snap a point to the closest open, high, low or close of the bar under it.
+ * Snap a point to the closest high, low, close or open (tie precedence H > L > C > O)
+ * of the bar under it, plus optional extra values (e.g. main-pane overlay indicators).
  * `time` is a timestamp when `viewport.data` is set, else a bar index; the
  * result uses the same. Past either end of the bars there is nothing to snap
  * to and the point stays where it was placed (a target in the empty future).
@@ -20,14 +21,26 @@ export function snapToBar(
   mode: MagnetMode,
   bars: readonly OHLCBar[],
   viewport?: ViewportState,
+  extraValuesAt?: (barIndex: number) => readonly number[],
 ): AnchorPoint {
-  return snapToValues(time, price, mode, bars, (i) => [bars[i].open, bars[i].high, bars[i].low, bars[i].close], viewport);
+  return snapToValues(
+    time,
+    price,
+    mode,
+    bars,
+    (i) => {
+      const ohlc = [bars[i].high, bars[i].low, bars[i].close, bars[i].open];
+      const extra = extraValuesAt?.(i);
+      return extra && extra.length > 0 ? [...ohlc, ...extra] : ohlc;
+    },
+    viewport,
+  );
 }
 
 /**
- * Snap a point to the closest of `valuesAt(bar)` at the bar under it, as
- * `snapToBar` does with its prices: an indicator pane's lines, say. A bar
- * with no values snaps the time only.
+ * Snap a point to the closest of `valuesAt(bar)` at the bar under it in screen-pixel
+ * space (preserving equal-distance precedence order of candidates), or price-space
+ * when no valid viewport height is provided. Skips non-finite values cleanly.
  */
 export function snapToValues(
   time: number,
@@ -45,12 +58,25 @@ export function snapToValues(
   const candidates = valuesAt(idx).filter((v) => Number.isFinite(v));
   if (candidates.length === 0) return { time: snappedTime, price };
 
+  const usePixelSpace = Boolean(viewport && viewport.chartRect.height > 0);
+  const cursorY = usePixelSpace ? priceToY(price, viewport!) : Number.NaN;
+  const distanceOf = (candidate: number): number =>
+    usePixelSpace && Number.isFinite(cursorY)
+      ? Math.abs(priceToY(candidate, viewport!) - cursorY)
+      : Math.abs(price - candidate);
+
   let closest = candidates[0];
-  for (const candidate of candidates) {
-    if (Math.abs(price - candidate) < Math.abs(price - closest)) closest = candidate;
+  let bestDist = distanceOf(closest);
+  for (let i = 1; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const dist = distanceOf(candidate);
+    if (dist < bestDist) {
+      closest = candidate;
+      bestDist = dist;
+    }
   }
-  // Measured on screen, so it holds on a log scale too.
-  if (mode === 'magnet' && viewport && Math.abs(priceToY(price, viewport) - priceToY(closest, viewport)) > MAGNET_REACH_PX) {
+
+  if (mode === 'magnet' && usePixelSpace && bestDist > MAGNET_REACH_PX) {
     return { time: snappedTime, price };
   }
   return { time: snappedTime, price: closest };

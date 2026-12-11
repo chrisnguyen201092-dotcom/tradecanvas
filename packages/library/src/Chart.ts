@@ -1212,7 +1212,10 @@ export class Chart {
         paneAt: (pos) => this.drawingPaneAt(pos),
         viewportOf: (id) => this.drawingPaneViewport(id),
         hasPane: (id) => this.layoutManager.getPanels().some((panel) => panel.id === id),
-        valuesAt: (id, barIndex) => this.indicatorEngine.getPaneValuesAt(id, barIndex),
+        valuesAt: (id, barIndex) =>
+          id === 'main'
+            ? this.indicatorEngine.getMainOverlayValuesAt(barIndex)
+            : this.indicatorEngine.getPaneValuesAt(id, barIndex),
       });
       this.interactionManager.setDrawingDoubleClick((id, pos) => this.eventBus.emit('drawingDoubleClick', { id, x: pos.x, y: pos.y }));
       this.interactionManager.setDrawingContextMenu((id, pos) => {
@@ -2903,8 +2906,16 @@ export class Chart {
     return this.features.drawings !== false && this.drawingManager.canPaste();
   }
 
-  setDrawingStyle(style: Partial<DrawingStyle>): void {
-    this.drawingManager.setStyle(style);
+  setDrawingStyle(style: Partial<DrawingStyle>, options?: { reset?: boolean }): void {
+    this.drawingManager.setStyle(style, options);
+  }
+
+  replaceDrawingStyle(style: Partial<DrawingStyle>): void {
+    this.drawingManager.replaceStyle(style);
+  }
+
+  resetDrawingStyle(): void {
+    this.drawingManager.resetStyle();
   }
 
   getDrawingStyle(): DrawingStyle {
@@ -2931,10 +2942,21 @@ export class Chart {
    * one saved before the change and keeps the look it was drawn with; a state
    * written by hand says these options itself, or goes through `addDrawing`.
    */
-  setDrawings(drawings: DrawingState[]): void {
-    this.drawingManager.setDrawings(drawings);
+  setDrawings(drawings: DrawingState[], options?: { preserveGesture?: boolean }): void {
+    this.drawingManager.setDrawings(drawings, options);
     this.dropOrphanDrawingAlerts();
     this.announceStateChange();
+  }
+
+  /**
+   * Synchronize derived drawing options/meta/style silently without pushing an Undo step
+   * and without aborting any active Ctrl+Drag clone gesture.
+   */
+  updateDrawingSilent(
+    id: string,
+    patch: Pick<DrawingPatch, 'options' | 'meta' | 'style'>,
+  ): boolean {
+    return this.drawingManager.updateDrawingSilent(id, patch);
   }
 
   /** Append a drawing (id auto-assigned, active style applied). Returns the id. */
@@ -3207,6 +3229,19 @@ export class Chart {
   getDrawingMagnetMode(): 'off' | 'weak' | 'strong' {
     const mode = this.drawingManager.getMagnetMode();
     return mode === 'none' ? 'off' : mode === 'strong' ? 'strong' : 'weak';
+  }
+
+  /** Enable or disable snapping drawing anchors to main-pane indicator overlays when Magnet is active. */
+  setSnapToIndicators(enabled: boolean): void {
+    this.drawingManager.setSnapToIndicators(enabled);
+  }
+
+  getSnapToIndicators(): boolean {
+    return this.drawingManager.getSnapToIndicators();
+  }
+
+  isSnapToIndicatorsActive(): boolean {
+    return this.getDrawingMagnet() && this.drawingManager.getSnapToIndicators();
   }
 
   // --- Right-click and the "+" by the price axis ---

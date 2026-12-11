@@ -1320,6 +1320,15 @@ export class IndicatorEngine {
     return paneValuesAt(this.paneInstances(instanceId), barIndex);
   }
 
+  /** Shown main-pane overlay indicator values at `barIndex` for Snap-to-Indicators magnet mode. */
+  getMainOverlayValuesAt(barIndex: number): number[] {
+    this.runPending();
+    const overlays = [...this.instances.values()].filter(
+      (inst) => inst.plugin.descriptor.placement === 'overlay' && !inst.config.pane,
+    );
+    return paneValuesAt(overlays, barIndex);
+  }
+
   /** The pane's own indicator and those drawn in it, which share one scale. */
   private paneInstances(instanceId: string): IndicatorInstance[] {
     const ids = [instanceId, ...this.getPaneMembers(instanceId)];
