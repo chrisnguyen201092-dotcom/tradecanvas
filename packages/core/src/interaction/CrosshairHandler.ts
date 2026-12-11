@@ -65,8 +65,11 @@ export class CrosshairHandler {
     this.exchangeZone = zone;
   }
   private magnetMode = true;
+  private barHighlight = false;
   private mode: CrosshairMode = 'magnet';
   private cursor: CrosshairCursor = 'cross';
+  private demoStrokes: Point[][] = [];
+  private activeDemoStroke: Point[] | null = null;
   /** Whether a line is being dragged to a price just now: asked at each frame. */
   private priceHeld: () => boolean = () => false;
   /** How the price written on the axis is put on the market's grid; null writes the pointer's own. */
@@ -124,8 +127,19 @@ export class CrosshairHandler {
     return this.mode;
   }
 
-  /** What the pointer looks like: the arrow keeps the axis labels but draws no lines. */
+  setBarHighlight(enabled: boolean): void {
+    this.barHighlight = enabled;
+  }
+
+  getBarHighlight(): boolean {
+    return this.barHighlight;
+  }
+
+  /** What the pointer looks like: arrow and demonstration draw no crosshair lines. */
   setCursor(cursor: CrosshairCursor): void {
+    if (this.cursor === 'demonstration' && cursor !== 'demonstration') {
+      this.clearDemoStrokes();
+    }
     this.cursor = cursor;
   }
 
@@ -133,9 +147,55 @@ export class CrosshairHandler {
     return this.cursor;
   }
 
-  /** Whether the crosshair's lines are drawn: not when it is hidden, nor with the arrow. */
+  /** Whether any crosshair lines are drawn: not when hidden, arrow, or demonstration. */
   drawsLines(): boolean {
-    return this.mode !== 'hidden' && this.cursor !== 'arrow';
+    return this.mode !== 'hidden' && this.cursor !== 'arrow' && this.cursor !== 'demonstration';
+  }
+
+  /** Whether the vertical time crosshair line is drawn. */
+  drawsVerticalLine(): boolean {
+    return this.drawsLines() && this.cursor !== 'horizontal';
+  }
+
+  /** Whether the horizontal price crosshair line is drawn. */
+  drawsHorizontalLine(): boolean {
+    return this.drawsLines() && this.cursor !== 'vertical';
+  }
+
+  /** Whether the price-axis crosshair pill is drawn. */
+  drawsPricePill(): boolean {
+    return this.mode !== 'hidden' && this.cursor !== 'vertical' && this.cursor !== 'demonstration';
+  }
+
+  /** Whether the time-axis crosshair pill is drawn. */
+  drawsTimePill(): boolean {
+    return this.mode !== 'hidden' && this.cursor !== 'horizontal' && this.cursor !== 'demonstration';
+  }
+
+  beginDemoStroke(pos: Point): void {
+    const stroke: Point[] = [{ x: pos.x, y: pos.y }];
+    this.activeDemoStroke = stroke;
+    this.demoStrokes.push(stroke);
+  }
+
+  extendDemoStroke(pos: Point): void {
+    if (!this.activeDemoStroke) return;
+    const prev = this.activeDemoStroke[this.activeDemoStroke.length - 1];
+    if (prev && Math.hypot(pos.x - prev.x, pos.y - prev.y) < 1.5) return;
+    this.activeDemoStroke.push({ x: pos.x, y: pos.y });
+  }
+
+  endDemoStroke(): void {
+    this.activeDemoStroke = null;
+  }
+
+  clearDemoStrokes(): void {
+    this.demoStrokes = [];
+    this.activeDemoStroke = null;
+  }
+
+  getDemoStrokes(): readonly (readonly Point[])[] {
+    return this.demoStrokes;
   }
 
   setPricePrecision(precision: number | null): void {
@@ -251,11 +311,13 @@ export class CrosshairHandler {
   }
 
   render(ctx: CanvasRenderingContext2D, viewport: ViewportState, theme: Theme): void {
+    if (this.demoStrokes.length > 0) {
+      drawDemoInk(ctx, viewport.chartRect, this.demoStrokes);
+    }
     if (this.mode === 'hidden') return;
-    // The arrow draws no lines; the hovered bar is still reported below, for the legend.
-    const lines = this.cursor !== 'arrow';
+    const lines = this.drawsLines();
     if (!this.position) {
-      if (this.syncedSlot !== null && lines) this.renderSynced(ctx, viewport, theme, this.syncedSlot);
+      if (this.syncedSlot !== null && this.drawsVerticalLine()) this.renderSynced(ctx, viewport, theme, this.syncedSlot);
       return;
     }
     const { chartRect } = viewport;
@@ -290,17 +352,17 @@ export class CrosshairHandler {
     }
     if (!inPlot || !lines) return;
 
-    // Subtle "hovered bar" tint — a translucent column behind the crosshair
-    // so users have unambiguous visual feedback about which bar they're
-    // sitting on. Especially helpful in dense candle charts.
     const looks = crosshairLooks(theme);
-    if (this.magnetMode && onBar) drawBarTint(ctx, x, viewport, looks.vertical.color);
+    // Optional column highlight tint — strictly decoupled from magnetMode/bar-center X snap.
+    if (this.barHighlight && onBar) drawBarTint(ctx, x, viewport, looks.vertical.color);
 
     // Draw crosshair lines — minimal work, no DOM, no allocations
-    drawVerticalLine(ctx, x, chartRect, looks.vertical);
+    if (this.drawsVerticalLine()) {
+      drawVerticalLine(ctx, x, chartRect, looks.vertical);
+    }
 
     const h = looks.horizontal;
-    if (h.visible && !this.priceHeld()) {
+    if (this.drawsHorizontalLine() && h.visible && !this.priceHeld()) {
       ctx.setLineDash(lineDash(h.style, CROSSHAIR_DASH, h.width));
       ctx.strokeStyle = h.color;
       // On the same device-pixel row a drawing line this wide at this y takes.
@@ -352,10 +414,10 @@ export class CrosshairHandler {
     const font = `600 ${theme.font.sizeSmall}px ${theme.font.family}`;
 
     // ── Price pill (right axis) ──
-    if (!this.priceHeld()) this.drawPricePill(ctx, viewport, theme, y, font, priceRows);
+    if (this.drawsPricePill() && !this.priceHeld()) this.drawPricePill(ctx, viewport, theme, y, font, priceRows);
 
     // ── Time pill (bottom axis) ──
-    this.drawTimePill(ctx, viewport, theme, data, slot, x, timeAxisY, timeColumns);
+    if (this.drawsTimePill()) this.drawTimePill(ctx, viewport, theme, data, slot, x, timeAxisY, timeColumns);
   }
 
   /**
@@ -441,7 +503,7 @@ export class CrosshairHandler {
     const { chartRect } = viewport;
     if (x < chartRect.x || x > chartRect.x + chartRect.width) return;
     const looks = crosshairLooks(theme);
-    if (this.magnetMode && slot >= 0 && slot < this.series().length) drawBarTint(ctx, x, viewport, looks.vertical.color);
+    if (this.barHighlight && slot >= 0 && slot < this.series().length) drawBarTint(ctx, x, viewport, looks.vertical.color);
     drawVerticalLine(ctx, x, chartRect, looks.vertical);
   }
 
@@ -454,6 +516,7 @@ export class CrosshairHandler {
     timeAxisY?: number,
     timeColumns: readonly TimeColumn[] = [],
   ): void {
+    if (!this.drawsTimePill()) return;
     const x = barIndexToX(slot, viewport);
     const { chartRect } = viewport;
     if (x < chartRect.x || x > chartRect.x + chartRect.width) return;
@@ -560,6 +623,32 @@ const MINUS = '\u2212';
 
 /** The crosshair's dashes when `dashed`. */
 const CROSSHAIR_DASH = [4, 4];
+
+function drawDemoInk(ctx: CanvasRenderingContext2D, chartRect: ViewportState['chartRect'], strokes: readonly (readonly Point[])[]): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(chartRect.x, chartRect.y, chartRect.width, chartRect.height);
+  ctx.clip();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const pts of strokes) {
+    if (pts.length === 0) continue;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    if (pts.length === 1) {
+      ctx.lineTo(pts[0].x + 0.1, pts[0].y);
+    } else {
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 
 function drawBarTint(ctx: CanvasRenderingContext2D, x: number, viewport: ViewportState, color: string): void {
   const barUnit = viewport.barWidth + viewport.barSpacing;

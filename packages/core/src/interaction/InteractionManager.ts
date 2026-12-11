@@ -94,6 +94,7 @@ export class InteractionManager {
     cancel: () => void;
   } | null = null;
   private boxSelecting = false;
+  private demoInking = false;
   private onAltClick: ((pos: Point) => void) | null = null;
   private onEscape: (() => void) | null = null;
   private onConfirm: (() => boolean) | null = null;
@@ -555,6 +556,14 @@ export class InteractionManager {
         return 'taken';
       }
 
+      // Demonstration cursor Alt+Drag draws temporary zero-Undo ink without panning or alt-click pinning.
+      if (mods.alt && this.crosshairHandler?.getCursor() === 'demonstration') {
+        this.demoInking = true;
+        this.crosshairHandler.beginDemoStroke(pos);
+        this.onOverlayDirty?.(true);
+        return 'taken';
+      }
+
       // Alt/Option-click pins the OHLC tooltip at the hovered bar. Pure
       // discrete action, doesn't enter any drag state.
       if (mods.alt && this.onAltClick) {
@@ -718,6 +727,12 @@ export class InteractionManager {
         return;
       }
 
+      if (this.demoInking) {
+        this.crosshairHandler?.extendDemoStroke(pos);
+        this.onOverlayDirty?.(true);
+        return;
+      }
+
       if (this.boxSelecting && this.boxSelectHandlers) {
         this.boxSelectHandlers.move(pos);
         this.onOverlayDirty?.(true);
@@ -754,6 +769,12 @@ export class InteractionManager {
       this.pressPlacedPoint = false;
       this.downPos = null;
       this.downMoved = false;
+      if (this.demoInking) {
+        this.demoInking = false;
+        this.crosshairHandler?.endDemoStroke();
+        this.onOverlayDirty?.(true);
+        return false;
+      }
       if (this.boxSelecting && this.boxSelectHandlers) {
         this.boxSelecting = false;
         if (cancelled) this.boxSelectHandlers.cancel();

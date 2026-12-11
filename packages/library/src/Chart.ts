@@ -826,6 +826,9 @@ export class Chart {
     if (options.crosshair?.mode) {
       this.crosshairHandler.setMode(options.crosshair.mode);
     }
+    if (options.crosshair?.barHighlight !== undefined) {
+      this.crosshairHandler.setBarHighlight(options.crosshair.barHighlight);
+    }
     if (isCrosshairCursor(options.crosshair?.cursor)) this.crosshairHandler.setCursor(options.crosshair.cursor);
     // An order's line dragged to a price writes that price itself: the crosshair's would sit a few pixels from it.
     this.crosshairHandler.setPriceHeld(() => this.tradingManager.isDraggingLine());
@@ -5007,6 +5010,28 @@ export class Chart {
 
   getCrosshairMode(): string {
     return this.crosshairHandler.getMode();
+  }
+
+  /** Enable or disable the translucent vertical bar column highlight independently of X-bar snap. */
+  setCrosshairBarHighlight(enabled: boolean): void {
+    this.crosshairHandler.setBarHighlight(enabled);
+    this.engine.requestRender(LayerType.Hover);
+  }
+
+  /** Whether the translucent vertical bar column highlight is enabled. */
+  isCrosshairBarHighlight(): boolean {
+    return this.crosshairHandler.getBarHighlight();
+  }
+
+  /** Clear any temporary zero-Undo ink drawn while in demonstration cursor mode. */
+  clearDemoStrokes(): void {
+    this.crosshairHandler.clearDemoStrokes();
+    this.engine.requestRender(LayerType.Hover);
+  }
+
+  /** Return temporary zero-Undo ink strokes drawn in demonstration cursor mode. */
+  getDemoStrokes(): readonly (readonly Point[])[] {
+    return this.crosshairHandler.getDemoStrokes();
   }
 
   /**

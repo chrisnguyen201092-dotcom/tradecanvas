@@ -492,16 +492,20 @@ export interface GridOptions {
 
 /**
  * What the pointer looks like over the chart. `'cross'` draws the crosshair's
- * lines with a crosshair cursor; `'dot'` draws the same lines with a small dot
- * for a cursor; `'arrow'` draws no lines, with the arrow cursor, while the
- * price and the time still follow the pointer on the axes.
+ * lines with a crosshair cursor; `'horizontal'` draws only the horizontal price
+ * line and price pill; `'vertical'` draws only the vertical time line and time
+ * pill; `'dot'` draws the same lines with a small dot for a cursor; `'arrow'`
+ * draws no lines, with the arrow cursor; `'demonstration'` shows a red
+ * spotlight cursor and supports temporary zero-Undo Alt+Drag ink strokes.
  */
-export type CrosshairCursor = 'cross' | 'dot' | 'arrow';
+export type CrosshairCursor = 'cross' | 'horizontal' | 'vertical' | 'dot' | 'arrow' | 'demonstration';
 
 export interface CrosshairOptions {
   mode: 'normal' | 'magnet' | 'hidden';
   /** What the pointer looks like over the chart (see `CrosshairCursor`). Default `'cross'`. */
   cursor?: CrosshairCursor;
+  /** Whether hovering a bar draws a subtle vertical column tint behind the crosshair. Default `false`. */
+  barHighlight?: boolean;
   hLine?: CrosshairLineOptions;
   vLine?: CrosshairLineOptions;
 }
