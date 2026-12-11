@@ -17,7 +17,7 @@ function makeFuturesBars(count = 160, basePrice = 42_000): OHLCBar[] {
   });
 }
 
-describe('WP-1C Adversarial Seams (3.13.1-sl.8)', () => {
+describe('WP-1C Adversarial Seams (3.13.1-sl.9)', () => {
   let chart: Chart | null = null;
   let host: HTMLDivElement;
 
@@ -378,6 +378,42 @@ describe('WP-1C Adversarial Seams (3.13.1-sl.8)', () => {
     expect(chart.cancelActiveDrawingGesture()).toBe(true);
     document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 12, clientY: y0 - 40, ctrlKey: false, bubbles: true }));
     expect(chart.getDrawings().find((d) => d.id === origId)!.anchors[0].price).toBeCloseTo(midPrice, 6);
+    expect(chart.undo()).toBe(false);
+
+    // 5. Plain move-drag & handle-resize interrupted by chart.setDataTimeframe('1h') hiding dragged drawing rolls back cleanly with zero phantom undo
+    const trendId = 'sl_fork_min_trend';
+    const trendState = {
+      id: trendId,
+      type: 'trendLine' as const,
+      anchors: [
+        { time: bars[40].time, price: midPrice - 15 },
+        { time: bars[70].time, price: midPrice - 15 },
+      ],
+      style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+      visible: true,
+      locked: false,
+      intervals: { minutes: true, hours: false },
+    };
+    chart.setDataTimeframe('5m');
+    chart.setDrawings([origState, sibState, trendState]);
+    // 5a. Move-drag interrupted by setDataTimeframe('1h')
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: false, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 14, clientY: y0 - 45, ctrlKey: false, bubbles: true }));
+    chart.setDataTimeframe('1h');
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 14, clientY: y0 - 45, ctrlKey: false, bubbles: true }));
+    expect(chart.getDrawings().find((d) => d.id === origId)!.anchors[0].price).toBeCloseTo(midPrice, 6);
+    expect(chart.undo()).toBe(false);
+    // 5b. Handle-resize interrupted by setDataTimeframe('1h')
+    chart.setDataTimeframe('5m');
+    const trendY = chart.priceToPixel(midPrice - 15)!;
+    const handleX = chart.timeToPixel(bars[40].time)!;
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: handleX, clientY: trendY, ctrlKey: false, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: handleX, clientY: trendY, ctrlKey: false, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: handleX, clientY: trendY, ctrlKey: false, bubbles: true }));
+    target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: handleX, clientY: trendY - 40, ctrlKey: false, bubbles: true }));
+    chart.setDataTimeframe('1h');
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: handleX, clientY: trendY - 40, ctrlKey: false, bubbles: true }));
+    expect(chart.getDrawings().find((d) => d.id === trendId)!.anchors[0].price).toBeCloseTo(midPrice - 15, 6);
     expect(chart.undo()).toBe(false);
   });
 });

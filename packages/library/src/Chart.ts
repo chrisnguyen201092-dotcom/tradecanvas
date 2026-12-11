@@ -3013,7 +3013,11 @@ export class Chart {
    * written by hand says these options itself, or goes through `addDrawing`.
    */
   setDrawings(drawings: DrawingState[], options?: { preserveGesture?: boolean }): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setDrawings(drawings, options);
+    if (hadGesture && !this.drawingManager.hasActivePointerGesture()) {
+      this.interactionManager.cancelActiveGesture();
+    }
     this.dropOrphanDrawingAlerts();
     this.announceStateChange();
   }
@@ -4413,7 +4417,11 @@ export class Chart {
     const computes = compute && bars.length > 0;
     if (this.indicatorEngine.setTimeframe(timeframe, computes ? bars : undefined)) this.updateViewportAndRender();
     if (timeframe !== previous && computes && this.indicatorEngine.readsInterval()) this.announceIndicatorUpdate(0);
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setTimeframe(timeframe);
+    if (hadGesture && !this.drawingManager.hasActivePointerGesture()) {
+      this.interactionManager.cancelActiveGesture();
+    }
     if (timeframe === previous) return;
     this.announcedTimeframe = timeframe;
     if (timeframe) this.eventBus.emit('timeframeChange', { timeframe, previous });

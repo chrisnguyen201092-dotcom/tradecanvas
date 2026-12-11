@@ -617,7 +617,16 @@ export class DrawingManager {
     ) {
       this.dropCopyGesture();
     }
+    if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
+      const selected = this.getSelectedDrawingIds();
+      if (selected.length === 0 || selected.some((id) => !this.isShown(id))) {
+        this.cancelActiveDrawingGesture();
+      }
+    }
     this.deselect(this.drawings.filter((d) => !this.shown(d)).map((d) => d.id));
+    if (this.state === 'selected' && this.selection.primary === null) {
+      this.state = 'idle';
+    }
     this.requestRender?.();
   }
 
@@ -970,6 +979,11 @@ export class DrawingManager {
   /** IDs of transient uncommitted drawings currently being dragged by an active Ctrl/⌘-copy gesture. */
   getUncommittedCopyIds(): string[] {
     return this.copies ? [...this.copies] : [];
+  }
+
+  /** Whether a pointer drag, handle resize, or Ctrl/⌘-copy gesture is currently in flight. */
+  hasActivePointerGesture(): boolean {
+    return Boolean(this.pendingCopy || this.copies || this.state === 'moving' || this.state === 'resizing');
   }
 
   /**
