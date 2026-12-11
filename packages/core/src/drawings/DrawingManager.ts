@@ -567,8 +567,16 @@ export class DrawingManager {
 
   /** Set drawings' visible or locked flags, as one undo step; hidden ones leave the selection. */
   private setFlags(drawings: readonly DrawingState[], flags: Partial<Pick<DrawingState, 'visible' | 'locked'>>): void {
+    const targetIds = drawings.map((d) => d.id);
+    // Cancel affected in-flight drags/copies BEFORE resolving live objects, taking undo snapshots,
+    // or mutating flags; cancelActiveDrawingGesture replaces dragged objects with pre-drag clones.
+    if (flags.visible === false || flags.locked === true) {
+      this.cancelActiveGestureTouching(targetIds);
+    }
+    const idSet = new Set(targetIds);
+    const liveTargets = this.drawings.filter((d) => idSet.has(d.id));
     this.batchUndo(() => {
-      for (const d of drawings) {
+      for (const d of liveTargets) {
         const same = (flags.visible === undefined || d.visible === flags.visible)
           && (flags.locked === undefined || d.locked === flags.locked);
         if (same) continue;
@@ -578,10 +586,34 @@ export class DrawingManager {
       }
     });
     if (flags.visible === false) {
-      this.deselect(drawings.map((d) => d.id));
+      this.deselect(targetIds);
       this.reconcileActiveGestureWithVisibility();
     }
     this.requestRender?.();
+  }
+
+  /**
+   * Cancel any in-flight pointer gesture touching `affectedIds` before a programmatic visibility,
+   * lock, or removal mutation snapshots Undo state.
+   */
+  private cancelActiveGestureTouching(affectedIds: readonly string[]): void {
+    if (affectedIds.length === 0 || !this.hasActivePointerGesture()) return;
+    const affected = new Set(affectedIds);
+    if (this.pendingCopy && affected.has(this.pendingCopy.id)) {
+      this.pendingCopy = null;
+    }
+    if (
+      this.copies &&
+      this.copies.some((id) => affected.has(id) || affected.has(this.copyOriginIds.get(id) ?? ''))
+    ) {
+      this.dropCopyGesture();
+    }
+    if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
+      const activeIds = new Set([...this.drag.grabbedIds(), ...this.getSelectedDrawingIds()]);
+      if ([...activeIds].some((id) => affected.has(id))) {
+        this.cancelActiveDrawingGesture();
+      }
+    }
   }
 
   /** Ensure any in-flight copy or move/resize gesture still references visible/existing sources. */
@@ -600,8 +632,8 @@ export class DrawingManager {
       this.dropCopyGesture();
     }
     if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
-      const selected = this.getSelectedDrawingIds();
-      if (selected.length === 0 || selected.some((id) => !this.isShown(id))) {
+      const activeIds = [...new Set([...this.drag.grabbedIds(), ...this.getSelectedDrawingIds()])];
+      if (activeIds.length === 0 || activeIds.some((id) => !this.isShown(id))) {
         this.cancelActiveDrawingGesture();
       }
     }
@@ -1396,6 +1428,11 @@ export class DrawingManager {
 
   /** Show or hide a group; hidden, it leaves the selection. */
   setGroupVisible(groupId: string, visible: boolean): boolean {
+    if (!visible) {
+      this.cancelActiveGestureTouching(
+        this.drawings.filter((d) => d.group?.id === groupId).map((d) => d.id),
+      );
+    }
     const changed = this.updateGroup(groupId, (d) => { d.visible = visible; });
     if (changed && !visible) {
       this.deselect(this.drawings.filter((d) => d.group?.id === groupId).map((d) => d.id));
@@ -1405,6 +1442,11 @@ export class DrawingManager {
   }
 
   setGroupLocked(groupId: string, locked: boolean): boolean {
+    if (locked) {
+      this.cancelActiveGestureTouching(
+        this.drawings.filter((d) => d.group?.id === groupId).map((d) => d.id),
+      );
+    }
     return this.updateGroup(groupId, (d) => { d.locked = locked; });
   }
 
@@ -1668,6 +1710,7 @@ export class DrawingManager {
       this.dropCopyGesture();
       return;
     }
+    this.cancelActiveGestureTouching([id]);
     if (this.hoverDrawing === id) this.clearHover();
     const index = this.drawings.findIndex((d) => d.id === id);
     const removed = this.drawings[index];
@@ -1697,6 +1740,7 @@ export class DrawingManager {
       return drawing !== undefined && !drawing.locked;
     });
     if (removable.length === 0) return 0;
+    this.cancelActiveGestureTouching(removable);
     this.batchUndo(() => { for (const id of removable) this.removeDrawing(id); });
     return removable.length;
   }
@@ -1779,6 +1823,7 @@ export class DrawingManager {
 
   clearDrawings(): void {
     this.dropCopyGesture();
+    if (this.drag.isActive()) this.drag.end();
     this.drawings = [];
     this.selection.clear();
     this.state = 'idle';

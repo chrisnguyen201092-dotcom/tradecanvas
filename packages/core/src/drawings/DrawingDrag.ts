@@ -54,6 +54,11 @@ export class DrawingDrag {
     return this.start !== null;
   }
 
+  /** IDs of drawings participating in the current move or resize drag. */
+  grabbedIds(): string[] {
+    return this.grabbed.map((g) => g.id);
+  }
+
   /** The handle being dragged, or -1 while moving or idle. */
   activeHandle(): number {
     return this.start === null ? -1 : this.handle;

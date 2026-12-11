@@ -17,7 +17,7 @@ function makeFuturesBars(count = 160, basePrice = 42_000): OHLCBar[] {
   });
 }
 
-describe('WP-1C Adversarial Seams (3.13.1-sl.10)', () => {
+describe('WP-1C Adversarial Seams (3.13.1-sl.11)', () => {
   let chart: Chart | null = null;
   let host: HTMLDivElement;
 
@@ -485,14 +485,142 @@ describe('WP-1C Adversarial Seams (3.13.1-sl.10)', () => {
     expect(chart.undo()).toBe(true); // restores removed origId
     expect(chart.undo()).toBe(false); // zero phantom copy undo
 
-    // 4. Plain move-drag interrupted by setDrawingVisible(origId, false) reverts anchor cleanly
+    // 4. Plain move-drag interrupted by setDrawingVisible(origId, false) keeps visible=false & reverts pre-drag anchor in Undo
     chart.setDrawings([origState, sibState]);
     target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x0, clientY: y0, ctrlKey: false, bubbles: true }));
     target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x0 + 15, clientY: y0 - 40, ctrlKey: false, bubbles: true }));
     chart.setDrawingVisible(origId, false);
     document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x0 + 15, clientY: y0 - 40, ctrlKey: false, bubbles: true }));
-    expect(chart.getDrawings().find((d) => d.id === origId)!.anchors[0].price).toBeCloseTo(midPrice, 6);
-    expect(chart.undo()).toBe(true); // restores visible=true only
+    const afterHide = chart.getDrawings().find((d) => d.id === origId)!;
+    expect(afterHide.visible).toBe(false);
+    expect(afterHide.anchors[0].price).toBeCloseTo(midPrice, 6);
+    expect(chart.undo()).toBe(true); // restores visible=true at original pre-drag anchor
+    const afterUndo = chart.getDrawings().find((d) => d.id === origId)!;
+    expect(afterUndo.visible).toBe(true);
+    expect(afterUndo.anchors[0].price).toBeCloseTo(midPrice, 6);
     expect(chart.undo()).toBe(false); // zero phantom drawingModify undo
+  });
+
+  it('preserves visibility and pre-drag anchors across direct group-hide, handle-resize hide, and partial multi-select hide/remove', () => {
+    chart = new Chart(host, { renderer: 'canvas', theme: 'light', features: { keyboard: false } });
+    const bars = makeFuturesBars(100);
+    chart.setData(bars);
+
+    const vp = chart.getViewport();
+    const midPrice = (vp.priceRange.min + vp.priceRange.max) / 2;
+    const priceA = midPrice + 10;
+    const priceB = midPrice - 15;
+    const target = host.querySelector('canvas') ?? host;
+
+    const assertMoveOrResizeRollbackOnHide = (
+      mode: 'groupMove' | 'singleResize' | 'groupResize',
+    ) => {
+      const lineId = `sl_${mode}_tl`;
+      const x1 = chart.timeToPixel(bars[35].time)!;
+      const x2 = chart.timeToPixel(bars[65].time)!;
+      const y1 = chart.priceToPixel(priceA)!;
+      const y2 = chart.priceToPixel(priceA)!;
+      const initial = {
+        id: lineId,
+        type: 'trendLine' as const,
+        anchors: [
+          { time: bars[35].time, price: priceA },
+          { time: bars[65].time, price: priceA },
+        ],
+        style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+        visible: true,
+        locked: false,
+        group: { id: 'grp-mv', name: 'MoveGroup' },
+      };
+      chart.setDrawings([initial]);
+      // Step 1: click line to select it so anchor handles become active for resize modes
+      const grabX = mode === 'groupMove' ? (x1 + x2) / 2 : x2;
+      const grabY = y1;
+      target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: (x1 + x2) / 2, clientY: y1, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: (x1 + x2) / 2, clientY: y1, bubbles: true }));
+      // Step 2: drag body (groupMove) or second handle (resize)
+      target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: grabX, clientY: grabY, bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: grabX + 18, clientY: grabY - 45, bubbles: true }));
+      expect(chart.hasActivePointerGesture()).toBe(true);
+
+      if (mode === 'singleResize') {
+        chart.setDrawingVisible(lineId, false);
+      } else {
+        expect(chart.setDrawingGroupVisible('grp-mv', false)).toBe(true);
+      }
+      expect(chart.hasActivePointerGesture()).toBe(false);
+      document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: grabX + 18, clientY: grabY - 45, bubbles: true }));
+
+      const hidden = chart.getDrawings().find((d) => d.id === lineId)!;
+      expect(hidden.visible).toBe(false);
+      expect(hidden.anchors[0].price).toBeCloseTo(priceA, 6);
+      expect(hidden.anchors[1].price).toBeCloseTo(priceA, 6);
+
+      expect(chart.undo()).toBe(true);
+      const restored = chart.getDrawings().find((d) => d.id === lineId)!;
+      expect(restored.visible).toBe(true);
+      expect(restored.anchors[0].price).toBeCloseTo(priceA, 6);
+      expect(restored.anchors[1].price).toBeCloseTo(priceA, 6);
+      expect(chart.undo()).toBe(false);
+    };
+
+    assertMoveOrResizeRollbackOnHide('groupMove');
+    assertMoveOrResizeRollbackOnHide('singleResize');
+    assertMoveOrResizeRollbackOnHide('groupResize');
+
+    // Multi-select [d1, d2] move-drag interrupted by partial hide or remove of d1 rolls back BOTH anchors
+    const makePair = () => [
+      {
+        id: 'sl_multi_1',
+        type: 'horizontalLine' as const,
+        anchors: [{ time: bars[30].time, price: priceA }],
+        style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+        visible: true,
+        locked: false,
+      },
+      {
+        id: 'sl_multi_2',
+        type: 'horizontalLine' as const,
+        anchors: [{ time: bars[30].time, price: priceB }],
+        style: { color: '#4c8dff', lineWidth: 1, lineStyle: 'solid' as const },
+        visible: true,
+        locked: false,
+      },
+    ];
+    const startMultiMove = () => {
+      const yA = chart.priceToPixel(priceA)!;
+      const yB = chart.priceToPixel(priceB)!;
+      const x = vp.chartRect.x + vp.chartRect.width * 0.5;
+      chart.setDrawings(makePair());
+      target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x, clientY: yB, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x, clientY: yB, bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x, clientY: yA, shiftKey: true, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: x, clientY: yA, shiftKey: true, bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1, clientX: x, clientY: yA, bubbles: true }));
+      target.dispatchEvent(new MouseEvent('mousemove', { button: 0, buttons: 1, clientX: x + 15, clientY: yA - 40, bubbles: true }));
+      expect(chart.hasActivePointerGesture()).toBe(true);
+      return { x, yA };
+    };
+
+    const g1 = startMultiMove();
+    chart.setDrawingVisible('sl_multi_1', false);
+    expect(chart.hasActivePointerGesture()).toBe(false);
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: g1.x + 15, clientY: g1.yA - 40, bubbles: true }));
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_1')!.visible).toBe(false);
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_1')!.anchors[0].price).toBeCloseTo(priceA, 6);
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_2')!.anchors[0].price).toBeCloseTo(priceB, 6);
+    expect(chart.undo()).toBe(true);
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_1')!.visible).toBe(true);
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_1')!.anchors[0].price).toBeCloseTo(priceA, 6);
+    expect(chart.undo()).toBe(false);
+
+    const g2 = startMultiMove();
+    chart.removeDrawing('sl_multi_1');
+    expect(chart.hasActivePointerGesture()).toBe(false);
+    document.dispatchEvent(new MouseEvent('mouseup', { button: 0, buttons: 0, clientX: g2.x + 15, clientY: g2.yA - 40, bubbles: true }));
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_2')!.anchors[0].price).toBeCloseTo(priceB, 6);
+    expect(chart.undo()).toBe(true);
+    expect(chart.getDrawings().find((d) => d.id === 'sl_multi_1')!.anchors[0].price).toBeCloseTo(priceA, 6);
+    expect(chart.undo()).toBe(false);
   });
 });

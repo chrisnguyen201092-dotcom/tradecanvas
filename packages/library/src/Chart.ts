@@ -3031,6 +3031,11 @@ export class Chart {
     return this.drawingManager.getUncommittedCopyIds();
   }
 
+  /** Whether a drawing pointer move, handle resize, or Ctrl/⌘-copy gesture is currently in flight. */
+  hasActivePointerGesture(): boolean {
+    return this.drawingManager.hasActivePointerGesture();
+  }
+
   /**
    * Cancel any in-flight pointer drag, handle resize, or Ctrl/⌘-copy gesture without recording
    * an Undo entry and without clearing the active drawing tool selection.
@@ -3276,7 +3281,9 @@ export class Chart {
   }
 
   setDrawingLocked(id: string, locked: boolean): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setDrawingLocked(id, locked);
+    this.syncPointerGestureState(hadGesture);
   }
 
   /** Show or hide several drawings (a selection, say) as one undo step. */
@@ -3288,7 +3295,9 @@ export class Chart {
 
   /** Lock or unlock several drawings as one undo step. */
   setDrawingsLocked(ids: readonly string[], locked: boolean): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.setDrawingsLocked(ids, locked);
+    this.syncPointerGestureState(hadGesture);
   }
 
   clearDrawings(): void {
@@ -3462,7 +3471,9 @@ export class Chart {
   // --- Bulk drawing operations ---
 
   lockAllDrawings(): void {
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
     this.drawingManager.lockAllDrawings();
+    this.syncPointerGestureState(hadGesture);
   }
 
   unlockAllDrawings(): void {
@@ -6687,7 +6698,10 @@ export class Chart {
   }
 
   setDrawingGroupLocked(groupId: string, locked: boolean): boolean {
-    return this.afterDrawingChange(this.drawingManager.setGroupLocked(groupId, locked));
+    const hadGesture = this.drawingManager.hasActivePointerGesture();
+    const changed = this.drawingManager.setGroupLocked(groupId, locked);
+    this.syncPointerGestureState(hadGesture);
+    return this.afterDrawingChange(changed);
   }
 
   /** Every drawing group, its drawings bottom to top. */
