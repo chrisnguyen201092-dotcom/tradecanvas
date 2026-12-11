@@ -152,6 +152,8 @@ export class DrawingManager {
   private copiedFrom: string[] = [];
   /** Each copy's original anchors, to tell a copy dragged back onto its original. */
   private copySources = new Map<string, AnchorPoint[]>();
+  /** Maps each uncommitted in-flight copy id to the source drawing id it was cloned from. */
+  private copyOriginIds = new Map<string, string>();
   /** The last arrow press: to merge a run of them into one undo step. */
   private lastNudge: { key: string; at: number; before: DrawingState[]; action: UndoableAction | null } | null = null;
   private dataGetter: (() => OHLCBar[]) | null = null;
@@ -602,6 +604,19 @@ export class DrawingManager {
   setTimeframe(timeframe: string | null): void {
     if (timeframe === this.timeframe) return;
     this.timeframe = timeframe;
+    if (this.pendingCopy && !this.isShown(this.pendingCopy.id)) {
+      this.pendingCopy = null;
+    }
+    if (
+      this.copies &&
+      this.copies.some((id) => {
+        const copy = this.drawings.find((d) => d.id === id);
+        const srcId = this.copyOriginIds.get(id);
+        return !copy || !this.shown(copy) || (srcId !== undefined && !this.isShown(srcId));
+      })
+    ) {
+      this.dropCopyGesture();
+    }
     this.deselect(this.drawings.filter((d) => !this.shown(d)).map((d) => d.id));
     this.requestRender?.();
   }
@@ -937,14 +952,49 @@ export class DrawingManager {
   /** Forget a Ctrl/⌘-drag under way (a tool picked, an undo, new drawings): its copies were never made. */
   private dropCopyGesture(): void {
     this.pendingCopy = null;
+    this.copiedFrom = [];
     const copies = this.copies;
-    if (!copies) return;
+    if (!copies) {
+      this.copyOriginIds = new Map();
+      return;
+    }
     this.copies = null;
     this.copySources = new Map();
+    this.copyOriginIds = new Map();
     this.drag.end();
     this.drawings = this.drawings.filter((d) => !copies.includes(d.id));
     this.deselect(copies);
     if (this.state === 'moving') this.state = 'idle';
+  }
+
+  /** IDs of transient uncommitted drawings currently being dragged by an active Ctrl/⌘-copy gesture. */
+  getUncommittedCopyIds(): string[] {
+    return this.copies ? [...this.copies] : [];
+  }
+
+  /**
+   * Cancel any in-flight pointer drag, handle resize, or Ctrl/⌘-copy gesture without recording
+   * an Undo entry and without clearing the active drawing tool selection.
+   */
+  cancelActiveDrawingGesture(): boolean {
+    if (this.pendingCopy || this.copies) {
+      const before = this.copies ? this.copiedFrom.filter((id) => this.isShown(id)) : [];
+      this.dropCopyGesture();
+      if (before.length > 0) {
+        this.selection.only(before[0], before.slice(1));
+        this.state = 'selected';
+      }
+      this.requestRender?.();
+      return true;
+    }
+    if (this.state === 'moving' || this.state === 'resizing') {
+      const back = new Map(this.drag.end().map(({ before }) => [before.id, cloneDrawing(before)]));
+      this.drawings = this.drawings.map((d) => back.get(d.id) ?? d);
+      this.state = this.selection.primary !== null ? 'selected' : 'idle';
+      this.requestRender?.();
+      return true;
+    }
+    return false;
   }
 
   /** The press travelled: copy what it was on and begin moving the copies. */
@@ -964,6 +1014,7 @@ export class DrawingManager {
       return { ...rest, id: newDrawingId(), locked: false };
     });
     this.copySources = new Map(copies.map((c, i) => [c.id, sources[i].anchors.map((a) => ({ ...a }))]));
+    this.copyOriginIds = new Map(copies.map((c, i) => [c.id, sources[i].id]));
     this.drawings = [...this.drawings, ...copies];
     this.copies = copies.map((c) => c.id);
     this.copiedFrom = this.getSelectedDrawingIds();
@@ -976,10 +1027,12 @@ export class DrawingManager {
   private endCopy(): void {
     const ids = this.copies!;
     this.copies = null;
+    this.copiedFrom = [];
     this.drag.end();
     this.state = 'selected';
     const sources = this.copySources;
     this.copySources = new Map();
+    this.copyOriginIds = new Map();
     const made = ids.map((id) => this.drawings.find((d) => d.id === id)).filter((d): d is DrawingState => d !== undefined);
     // Dragged back onto the original: no copy lying on top of it.
     if (made.every((d) => { const from = sources.get(d.id); return !!from && sameAnchors(d.anchors, from); })) {
@@ -1098,22 +1151,7 @@ export class DrawingManager {
   /** Escape: put the eraser away, drop the tool being drawn with, else the selection. */
   private escape(): boolean {
     // A drag under way is called off: a copy being dragged out goes, a moved or reshaped drawing goes back.
-    if (this.pendingCopy || this.copies) {
-      const before = this.copies ? this.copiedFrom.filter((id) => this.isShown(id)) : [];
-      this.dropCopyGesture();
-      // The drawings it was copied from are selected again, as before the drag.
-      if (before.length > 0) {
-        this.selection.only(before[0], before.slice(1));
-        this.state = 'selected';
-      }
-      this.requestRender?.();
-      return true;
-    }
-    if (this.state === 'moving' || this.state === 'resizing') {
-      const back = new Map(this.drag.end().map(({ before }) => [before.id, cloneDrawing(before)]));
-      this.drawings = this.drawings.map((d) => back.get(d.id) ?? d);
-      this.state = 'selected';
-      this.requestRender?.();
+    if (this.cancelActiveDrawingGesture()) {
       return true;
     }
     if (this.eraser) {
@@ -1152,14 +1190,21 @@ export class DrawingManager {
   }
 
   setDrawings(states: DrawingState[], { preserveGesture = false }: { preserveGesture?: boolean } = {}): void {
-    if (!preserveGesture) this.dropCopyGesture();
+    if (!preserveGesture) {
+      this.dropCopyGesture();
+      if (this.state === 'moving' || this.state === 'resizing') {
+        this.drag.end();
+        this.state = 'idle';
+      }
+    }
     const liveCopies = preserveGesture && this.copies
       ? this.copies
         .map((id) => this.drawings.find((d) => d.id === id))
         .filter((d): d is DrawingState => d !== undefined)
       : [];
     const liveCopyIds = new Set(liveCopies.map((d) => d.id));
-    // Deduplicate incoming states by id (last wins) and keep active in-flight copy objects authoritative.
+    // Deduplicate incoming states by id (last wins) and keep active in-flight copy objects authoritative
+    // only while every copy's source drawing remains permitted and visible in the incoming allowed set.
     const dedupedById = new Map<string, DrawingState>();
     for (const st of states) {
       if (liveCopyIds.has(st.id)) continue;
@@ -1182,20 +1227,47 @@ export class DrawingManager {
         intervals: cleanIntervals(d.intervals) ?? undefined,
       };
     });
-    if (liveCopies.length > 0) {
-      nextDrawings.push(...liveCopies);
-      reserveIds(liveCopies);
+    if (preserveGesture && this.copies) {
+      const incomingById = new Map(nextDrawings.map((d) => [d.id, d]));
+      const allCopiesAuthorized =
+        liveCopies.length === this.copies.length &&
+        liveCopies.every((copy) => {
+          if (!this.shown(copy)) return false;
+          const srcId = this.copyOriginIds.get(copy.id);
+          if (!srcId) return false;
+          const src = incomingById.get(srcId);
+          return src !== undefined && this.shown(src);
+        });
+      if (allCopiesAuthorized) {
+        nextDrawings.push(...liveCopies);
+        reserveIds(liveCopies);
+      } else {
+        this.dropCopyGesture();
+      }
     }
     this.drawings = nextDrawings;
     // What was selected or being edited may be gone, or no longer shown.
     const byId = new Map(this.drawings.map((d) => [d.id, d]));
-    if (this.pendingCopy && !byId.has(this.pendingCopy.id)) {
-      this.pendingCopy = null;
+    if (this.pendingCopy) {
+      const pendingSrc = byId.get(this.pendingCopy.id);
+      if (!pendingSrc || !this.shown(pendingSrc)) {
+        this.pendingCopy = null;
+      }
+    }
+    if ((this.state === 'moving' || this.state === 'resizing') && !this.copies) {
+      const primary = this.selection.primary ? byId.get(this.selection.primary) : undefined;
+      if (!primary || !this.shown(primary)) {
+        this.drag.end();
+        this.state = 'idle';
+      }
     }
     this.deselect(this.getSelectedDrawingIds().filter((id) => {
       const drawing = byId.get(id);
       return !drawing || !this.shown(drawing);
     }));
+    if (this.state === 'selected' && this.selection.primary === null) {
+      this.state = 'idle';
+    }
     const ids = new Set(byId.keys());
     for (const id of [...this.edits.keys()]) if (!ids.has(id)) this.edits.delete(id);
     this.requestRender?.();

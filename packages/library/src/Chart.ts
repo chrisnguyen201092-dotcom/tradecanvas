@@ -3018,6 +3018,23 @@ export class Chart {
     this.announceStateChange();
   }
 
+  /** IDs of transient uncommitted drawings currently being dragged by an active Ctrl/⌘-copy gesture. */
+  getUncommittedCopyIds(): string[] {
+    return this.drawingManager.getUncommittedCopyIds();
+  }
+
+  /**
+   * Cancel any in-flight pointer drag, handle resize, or Ctrl/⌘-copy gesture without recording
+   * an Undo entry and without clearing the active drawing tool selection.
+   */
+  cancelActiveDrawingGesture(): boolean {
+    const cancelled = this.drawingManager.cancelActiveDrawingGesture();
+    if (cancelled) {
+      this.interactionManager.cancelActiveGesture();
+    }
+    return cancelled;
+  }
+
   /**
    * Synchronize derived drawing options/meta/style silently without pushing an Undo step
    * and without aborting any active Ctrl+Drag clone gesture.
