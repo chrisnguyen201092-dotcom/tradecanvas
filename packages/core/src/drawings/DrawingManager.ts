@@ -165,8 +165,8 @@ export class DrawingManager {
   private toolAllowed: (type: DrawingToolType) => boolean = () => true;
   /** Options new drawings of a tool start with ("save as default"). */
   private toolDefaults = new Map<DrawingToolType, DrawingOptions>();
-  /** Whether Magnet snaps to indicator overlay values in addition to OHLC on the main pane. */
-  private snapToIndicators = false;
+  /** Whether Magnet snaps to indicator plot/overlay values in addition to candle OHLC (`P-0045` default: true). */
+  private snapToIndicators = true;
   /** Drawings being edited (a settings dialog), with their state when the edit began. */
   private edits = new Map<string, DrawingState>();
   /** Undo actions gathered by `batchUndo`, pushed as one step when it ends. */
